@@ -16,7 +16,7 @@ import (
 
 func TestTestCodeHash(t *testing.T) {
 	t.Parallel()
-	// tee-node v0.0.28 internal/settings TestCodeHash; Coston2 extension 66988's test machine registered it
+	// fcc-node v0.1.0 internal/settings TestCodeHash; Coston2 extension 66988's test machine registered it
 	assert.Equal(t, "0x194844cf417dde867073e5ab7199fa4d21fd82b5dbe2bdea8b3d7fc18d10fdc2", TestCodeHash.Hex())
 }
 

@@ -50,7 +50,7 @@ func parse(args []string) (config, error) {
 
 	fs := flag.NewFlagSet("launcher", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.StringVar(&cfg.node, "node", "", "tee-node's binary")
+	fs.StringVar(&cfg.node, "node", "", "fcc-node's binary")
 	fs.Var(&uid, "uid", "the extension's user id")
 	fs.Var(&gid, "gid", "the extension's group id; the user id when unset")
 	fs.Func("env", "the extension's own variables, comma-separated", func(s string) error {

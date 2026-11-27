@@ -162,10 +162,10 @@ func (c *checker) config(ctx context.Context, dir string) (imageConfig, string, 
 	return ic, digest, nil
 }
 
-// binaries copies the launcher and tee-node out of the image and checks what they were built from.
+// binaries copies the launcher and fcc-node out of the image and checks what they were built from.
 func (c *checker) binaries(ctx context.Context, dir string) []Result {
 	launcherRes := Result{Name: "binaries: the ENTRYPOINT runs the launcher"}
-	nodeRes := Result{Name: "binaries: tee-node at go.mod's version"}
+	nodeRes := Result{Name: "binaries: fcc-node at go.mod's version"}
 	fail := func(err error) []Result {
 		launcherRes.Advice, nodeRes.Advice = err, err
 		return []Result{launcherRes, nodeRes}
@@ -189,7 +189,7 @@ func (c *checker) binaries(ctx context.Context, dir string) []Result {
 		}
 		return bi, nil
 	}
-	node, err := goList(ctx, c.cfg.Root, teeNodeModule)
+	node, err := goList(ctx, c.cfg.Root, fccNodeModule)
 	if err != nil {
 		return fail(err)
 	}
@@ -201,10 +201,10 @@ func (c *checker) binaries(ctx context.Context, dir string) []Result {
 	}
 	if c.t.launchErr != nil {
 		nodeRes.Advice = skipped(errNoLauncher)
-	} else if bi, err := read(c.t.launch.node, "tee-node"); err != nil {
+	} else if bi, err := read(c.t.launch.node, "fcc-node"); err != nil {
 		nodeRes.Advice = err
 	} else {
-		nodeRes = teeNodeResult(bi, node)
+		nodeRes = fccNodeResult(bi, node)
 	}
 	return []Result{launcherRes, nodeRes}
 }

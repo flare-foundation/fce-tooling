@@ -25,11 +25,11 @@ import (
 // Registry is Flare's contract registry, at the same address on every Flare network.
 var Registry = common.HexToAddress("0xaD67FE66660Fb8dFE9d6b1b4240d8650e30F6019")
 
-// TestCodeHash is the code hash tee-node reports in test mode (MODE other than 0),
+// TestCodeHash is the code hash fcc-node reports in test mode (MODE other than 0),
 // on TestPlatform, whatever the image: it binds no code.
 var TestCodeHash = common.HexToHash("0x194844cf417dde867073e5ab7199fa4d21fd82b5dbe2bdea8b3d7fc18d10fdc2")
 
-// TestPlatform is the platform tee-node reports in test mode.
+// TestPlatform is the platform fcc-node reports in test mode.
 const TestPlatform = "TEST_PLATFORM"
 
 // Network is a Flare network with a public RPC.

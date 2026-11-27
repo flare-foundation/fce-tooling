@@ -14,14 +14,14 @@ Extensions are built from the extension scaffold, a separate repo.
 - `conformance/`: the runner and the checks every extension must pass; its fixture format is a copy of the scaffold's and must read the same JSON.
 - `imagecheck/`: checks an extension's built image from the outside: its Dockerfile and attested config, hadolint, the binaries it runs, and a smoke run of the image as shipped.
   Its probe, `imagecheck/cmd/imageprobe`, runs inside the image's containers; `fce` builds it from the embedded source, so it uses only the standard library.
-  Some checks mirror the scaffold (the launcher's flags, tee-node's variables, port 5500); when the scaffold changes them, the scaffold raises its `fce-version`.
+  Some checks mirror the scaffold (the launcher's flags, fcc-node's variables, port 5500); when the scaffold changes them, the scaffold raises its `fce-version`.
 - `internal/fakenode`: the fake sign port, a copy of the scaffold's with the same fixed keys, the TEE's and one wallet's, so fixtures that sign match.
 - `internal/fork`: finds an extension directory's fork, checks its `fce-version`, and reads its `fce-i-know-what-im-doing` file.
 - `internal/chain`: connects to a Flare network: its RPC, Flare's contract registry and the FlareTeeManager it names, and transactions signed with a key from a Foundry keystore.
 - `internal/forge`: runs an extension's forge scripts against a chain.
 - `internal/record`: an extension's deployment record, what fce deployed and registered on one chain.
-- `internal/machine`: tee-proxy's external API as fce uses it: a machine's info, results and their signatures, direct actions, and what registering a machine and proving it available take.
-- `internal/stack`: a test machine's stack: its run directory, tee-proxy's config, the Compose file, and the run's state.
+- `internal/machine`: fcc-proxy's external API as fce uses it: a machine's info, results and their signatures, direct actions, and what registering a machine and proving it available take.
+- `internal/stack`: a test machine's stack: its run directory, fcc-proxy's config, the Compose file, and the run's state.
 - `launcher/`: a copy of the scaffold's launcher, its own module `github.com/flare-foundation/fce-launcher` as the scaffold's is, standard library only; a test fails when the two differ.
   Images build the scaffold's copy.
 

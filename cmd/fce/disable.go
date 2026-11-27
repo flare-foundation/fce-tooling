@@ -20,7 +20,7 @@ func disableVersionCmd(ctx context.Context, args []string) int {
 	var test bool
 	extra := func(fs *flag.FlagSet) {
 		fs.StringVar(&hash, "hash", "", "the code hash to disable, 0x and 64 hex digits")
-		fs.BoolVar(&test, "test", false, "disable tee-node's test code hash instead")
+		fs.BoolVar(&test, "test", false, "disable fcc-node's test code hash instead")
 		fs.StringVar(&platforms, "platform", "", "the platforms to disable it on, comma-separated; all of its platforms by default")
 	}
 	return sessionCmd(ctx, "disable-version", args, true, extra, func(s *session) error {
@@ -45,7 +45,7 @@ func (s *session) disableVersion(ctx context.Context, hashArg string, test bool,
 	case test:
 		h = chain.TestCodeHash
 	case hashArg == "":
-		return errors.New("-hash, or -test for tee-node's test code hash")
+		return errors.New("-hash, or -test for fcc-node's test code hash")
 	default:
 		b, err := hexutil.Decode(hashArg)
 		if err != nil || len(b) != common.HashLength {

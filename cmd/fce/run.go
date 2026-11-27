@@ -22,6 +22,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	teetypes "github.com/flare-foundation/fcc-node/pkg/types"
 	"github.com/flare-foundation/fce-tooling/internal/chain"
 	"github.com/flare-foundation/fce-tooling/internal/machine"
 	"github.com/flare-foundation/fce-tooling/internal/stack"
@@ -34,7 +35,6 @@ import (
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/ownerallowlist"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/verification"
 	"github.com/flare-foundation/go-flare-common/pkg/tee/op"
-	teetypes "github.com/flare-foundation/tee-node/pkg/types"
 )
 
 // The machine statuses MachineManager reports.
@@ -52,11 +52,11 @@ type runOpts struct {
 func runCmd(ctx context.Context, args []string) int {
 	var o runOpts
 	extra := func(fs *flag.FlagSet) {
-		fs.StringVar(&o.indexerDB, "indexer-db", "", "a TOML file naming an indexer database for tee-proxy to read the chain from: host, port, database, username, password; the RPC otherwise")
-		fs.StringVar(&o.url, "url", "", "the machine's public URL, forwarding to tee-proxy's external API (see -port); a cloudflared quick tunnel otherwise")
-		fs.IntVar(&o.port, "port", 0, "the port on 127.0.0.1 for tee-proxy's external API; Docker picks one otherwise")
+		fs.StringVar(&o.indexerDB, "indexer-db", "", "a TOML file naming an indexer database for fcc-proxy to read the chain from: host, port, database, username, password; the RPC otherwise")
+		fs.StringVar(&o.url, "url", "", "the machine's public URL, forwarding to fcc-proxy's external API (see -port); a cloudflared quick tunnel otherwise")
+		fs.IntVar(&o.port, "port", 0, "the port on 127.0.0.1 for fcc-proxy's external API; Docker picks one otherwise")
 		fs.BoolVar(&o.detach, "detach", false, "return once the machine is in production; fce stop stops it")
-		fs.BoolVar(&o.hostPlatform, "host-platform", false, "leave the containers' platform to Docker, the host's or DOCKER_DEFAULT_PLATFORM's, instead of "+stack.Platform+"; tee-proxy has no other build yet")
+		fs.BoolVar(&o.hostPlatform, "host-platform", false, "leave the containers' platform to Docker, the host's or DOCKER_DEFAULT_PLATFORM's, instead of "+stack.Platform+"; fcc-proxy has no other build yet")
 		fs.BoolVar(&o.relax, relaxFlag, false, relaxUsage)
 	}
 	return sessionCmd(ctx, "run", args, true, extra, func(s *session) error { return s.run(ctx, o) })
@@ -262,7 +262,7 @@ func checkURL(raw string) error {
 	return nil
 }
 
-// checkProxyRPC refuses an RPC tee-proxy can't reach from its container; it
+// checkProxyRPC refuses an RPC fcc-proxy can't reach from its container; it
 // never quotes the URL, which may carry an API key.
 func checkProxyRPC(raw string) error {
 	u, err := url.Parse(raw)
@@ -271,7 +271,7 @@ func checkProxyRPC(raw string) error {
 	}
 	h := u.Hostname()
 	if ip := net.ParseIP(h); h == "localhost" || ip != nil && ip.IsLoopback() {
-		return errors.New("the RPC is on loopback, out of tee-proxy's reach in its container: use one it can reach, or -indexer-db")
+		return errors.New("the RPC is on loopback, out of fcc-proxy's reach in its container: use one it can reach, or -indexer-db")
 	}
 	return nil
 }
@@ -287,7 +287,7 @@ func (s *session) startMachine(ctx context.Context, st stack.Stack, state *stack
 			return err
 		}
 	}
-	stepOK("stack", "up; tee-proxy's external API at http://127.0.0.1:%d", port)
+	stepOK("stack", "up; fcc-proxy's external API at http://127.0.0.1:%d", port)
 	local := machine.New(fmt.Sprintf("http://127.0.0.1:%d", port), 10*time.Second)
 	info, err := s.waitInfo(ctx, st, local, id, proxyID)
 	if err != nil {
@@ -385,7 +385,7 @@ func (s *session) waitInfo(ctx context.Context, st stack.Stack, local machine.Pr
 	}
 	var info *teetypes.SignedTeeInfoResponse
 	var epoch *big.Int
-	// tee-proxy gives up on the node after 5 minutes; it may wait longer for its chain source
+	// fcc-proxy gives up on the node after 5 minutes; it may wait longer for its chain source
 	err = poll(ctx, st, time.Now().Add(10*time.Minute), 2*time.Second, func() (bool, error) {
 		i, err := local.Info(ctx)
 		if err != nil {
@@ -399,9 +399,9 @@ func (s *session) waitInfo(ctx context.Context, st stack.Stack, local machine.Pr
 	})
 	if errors.Is(err, errTimeout) {
 		if info == nil {
-			return nil, errors.New("tee-proxy served no TEE info in 10 minutes; its logs: docker logs " + st.Project + "-proxy-1")
+			return nil, errors.New("fcc-proxy served no TEE info in 10 minutes; its logs: docker logs " + st.Project + "-proxy-1")
 		}
-		return nil, fmt.Errorf("the machine has signing policy %d, the chain is at reward epoch %s: is tee-proxy's chain source current?", info.TeeInfo.LastSigningPolicyID, epoch)
+		return nil, fmt.Errorf("the machine has signing policy %d, the chain is at reward epoch %s: is fcc-proxy's chain source current?", info.TeeInfo.LastSigningPolicyID, epoch)
 	}
 	if err != nil {
 		return nil, err
@@ -700,6 +700,9 @@ func (p *production) waitAttestation(ctx context.Context, id common.Hash, deadli
 	if err != nil {
 		return err
 	}
+	if machine.Declined(res) {
+		return fmt.Errorf("the data providers declined the attestation instruction %s", id)
+	}
 	if err := machine.Verify(res, p.s.c.ID.Uint64(), *p.state.TeeID, *p.state.ProxyID); err != nil {
 		return err
 	}
@@ -780,6 +783,9 @@ func (p *production) availability(ctx context.Context, attestation common.Hash, 
 	}
 	if err != nil {
 		return proof, err
+	}
+	if machine.Declined(res) {
+		return proof, fmt.Errorf("the data providers declined the availability check %s", common.Hash(e.InstructionId))
 	}
 	if err := machine.Verify(res, p.s.c.ID.Uint64(), m.TeeId, m.TeeProxyId); err != nil {
 		return proof, err

@@ -28,7 +28,7 @@ go install ./cmd/fce
 
 It puts `fce` in `GOBIN`, or `GOPATH/bin` when that is unset; keep that directory on your `PATH`.
 `make install` runs the same command.
-Built at a tag such as `v0.1.0` with no local changes, `fce` is that release; built anywhere else, it is a development build, which a fork's `fce-version` accepts with a warning.
+Built at a tag such as `v0.2.0` with no local changes, `fce` is that release; built anywhere else, it is a development build, which a fork's `fce-version` accepts with a warning.
 Install `fce` only from Flare's official repository, or read the code of any other copy before you install it.
 `fce` sends transactions signed with the keystore you give it, so a modified build can spend that account's funds.
 
@@ -54,21 +54,21 @@ fce version
 ```
 
 Each `dir` is an extension directory in a scaffold fork, such as `./template`.
-The fork's `fce-version` file names the `fce` versions it works with, as a version prefix such as `v0.1`; `fce` refuses a fork that names another, and a development build only warns.
+The fork's `fce-version` file names the `fce` versions it works with, as a version prefix such as `v0.2`; `fce` refuses a fork that names another, and a development build only warns.
 
-- `fce conformance` builds the extension as its image does, or runs the command after `--`, starts it against a fake sign port, sends it each fixture as tee-node would, runs the checks every extension must pass, and stops it with SIGTERM.
+- `fce conformance` builds the extension as its image does, or runs the command after `--`, starts it against a fake sign port, sends it each fixture as fcc-node would, runs the checks every extension must pass, and stops it with SIGTERM.
   The fixture format and the rules are in the scaffold's `docs/extension-contract.md`.
 - `fce image` and `fce repro` run the fork's `make image` and `make repro` for the extension: the build recipe is the fork's, so anyone can rebuild a registered hash from the fork alone.
 - `fce image-check` builds the image with `make image`, then checks it from the outside: its Dockerfile and attested config, hadolint, the binaries it runs, and a smoke run of the image as shipped.
   It needs Docker, and Go to build the probe it runs inside the image's containers.
-- `fce encrypt` encrypts stdin to a TEE's public key, as tee-node's sign port decrypts it (ECIES on secp256k1), and prints the ciphertext as hex.
+- `fce encrypt` encrypts stdin to a TEE's public key, as fcc-node's sign port decrypts it (ECIES on secp256k1), and prints the ciphertext as hex.
   The key is `teeInfo.publicKey` from the TEE's proxy, `curl -s <proxy>/info | jq -c .teeInfo.publicKey`, or its x and y as 64 bytes of hex; with `-tee`, it refuses a key that isn't that TEE's.
   The plaintext comes from stdin, so it stays out of shell history.
 - `fce deploy` deploys the extension's contracts with its `contracts/script/Deploy.s.sol`, registers them with FlareTeeManager, allows the deployer to own the extension's machines, and runs its `contracts/script/PostRegister.s.sol`.
   Run again, it finishes what is left, and changes nothing once all is done.
 - `fce add-version` builds the image with `make image` and allows its config digest, under the image's version label, on the platforms `-platform` names, such as `GCP_AMD_SEV`.
   The fork must have no uncommitted changes, so others can rebuild the image; that is a recommendation.
-  `-test` allows tee-node's fixed test code hash on `TEST_PLATFORM` instead, for a machine in test mode; that hash says nothing about the code.
+  `-test` allows fcc-node's fixed test code hash on `TEST_PLATFORM` instead, for a machine in test mode; that hash says nothing about the code.
   Its machines have no TEE and their operators hold their keys, yet contracts accept their signatures: use it on an extension real users don't use, or disable it, `fce disable-version -test`, before they arrive; `fce add-version -test` and `fce status` warn.
 - `fce governance` sets the signers that govern the extension's machines, and how many of them an action needs; a machine's `GOVERNANCE_*` settings must match them.
 - `fce disable-version` disables a code hash, `-hash` or `-test`, on all its platforms or those `-platform` names, and pauses its machines in production there.
@@ -107,30 +107,30 @@ On anvil the record is `anvil-<chain>.json`, which the scaffold's `.gitignore` l
 ## Running a machine
 
 `fce run` is for testing and trying out an extension, not for running it in production.
-Its machine runs tee-node in test mode, so the extension needs a test version, `fce add-version -test`, and a governance, `fce governance`; and the account must be an allowed machine owner, as the deployer is.
+Its machine runs fcc-node in test mode, so the extension needs a test version, `fce add-version -test`, and a governance, `fce governance`; and the account must be an allowed machine owner, as the deployer is.
 It runs on the chain itself, not a fork: the chain's data providers deliver the machine's challenge and its instructions, and a fork has none.
 
 It needs:
 
 - Docker with Compose.
-  The stack runs as `linux/amd64`, the TEE's platform and the only one tee-proxy is built for; Docker emulates it on other hosts, such as Apple Silicon Macs, slowly but well enough for a test.
+  The stack runs as `linux/amd64`, the TEE's platform and the only one fcc-proxy is built for; Docker emulates it on other hosts, such as Apple Silicon Macs, slowly but well enough for a test.
   `-host-platform` leaves the platform to Docker instead: the host's, or `DOCKER_DEFAULT_PLATFORM`'s.
-- A source for the chain's signing policies and voters, which tee-proxy reads.
-  By default it reads them through the RPC fce uses, the network's public one or `-rpc`, which must be reachable from tee-proxy's container, so not on loopback.
-  tee-proxy then takes the initial signing policy and the voters' keys from that RPC unverified, and they become the TEE's root of trust: fine for a test machine, not for production.
+- A source for the chain's signing policies and voters, which fcc-proxy reads.
+  By default it reads them through the RPC fce uses, the network's public one or `-rpc`, which must be reachable from fcc-proxy's container, so not on loopback.
+  fcc-proxy then takes the initial signing policy and the voters' keys from that RPC unverified, and they become the TEE's root of trust: fine for a test machine, not for production.
   `-indexer-db` reads them from a flare-system-c-chain-indexer database instead; fce runs no indexer, since a new one would take too long to catch up.
   It names a TOML file with the database's `host`, `port`, `database`, `username` and `password`; keep it private.
 - A public URL, where the data providers and the availability check reach the machine.
-  fce opens a cloudflared quick tunnel by default; `-url` takes your own, which must forward to tee-proxy's external API, on the `127.0.0.1` port `-port` sets.
+  fce opens a cloudflared quick tunnel by default; `-url` takes your own, which must forward to fcc-proxy's external API, on the `127.0.0.1` port `-port` sets.
 
-`fce run` checks the chain first, builds the image with `make image`, and starts tee-node with it, tee-proxy and Redis.
-Only tee-proxy's external API leaves the stack: on `127.0.0.1`, and through the tunnel if fce opened one.
-tee-proxy signs with a key fce makes for the run, and takes direct actions with an API key fce makes too.
+`fce run` checks the chain first, builds the image with `make image`, and starts fcc-node with it, fcc-proxy and Redis.
+Only fcc-proxy's external API leaves the stack: on `127.0.0.1`, and through the tunnel if fce opened one.
+fcc-proxy signs with a key fce makes for the run, and takes direct actions with an API key fce makes too.
 The two keys, the RPC's URL and the indexer's password stay in the run's directory, `fce/run` under your user cache directory, readable only by you.
 
 fce then registers the machine, which attests the chain's challenge; asks one of the system's machines to check that it is available; and puts it in production.
 Registering and the availability check pay fees, and each step pays gas.
-Each tee-node start makes a new key, so each run registers a new machine.
+Each fcc-node start makes a new key, so each run registers a new machine.
 
 A machine stays in production after it stops running, and sends keep being routed to it, so stopping pauses it on chain before removing the stack.
 If pausing fails, fce keeps the run's directory, and `fce stop` tries again; `fce run` refuses to start until then.
@@ -139,12 +139,12 @@ It also refuses while another machine of the extension is in production; that is
 ### By hand
 
 `fce run` does all of this itself.
-Set the stack up by hand only to run it another way, such as on another host or with tee-proxy settings fce leaves at their defaults; it is the same setup as the files fce writes to the run's directory.
+Set the stack up by hand only to run it another way, such as on another host or with fcc-proxy settings fce leaves at their defaults; it is the same setup as the files fce writes to the run's directory.
 
 The extension needs what `fce run` needs: a test version, a governance, and an allowed machine owner.
 Build its image with `make image` in your fork, which loads it as `fce/<dir>`, such as `fce/template`.
 
-tee-proxy follows three contracts, which Flare's contract registry names; with `RPC` set to the network's RPC:
+fcc-proxy follows three contracts, which Flare's contract registry names; with `RPC` set to the network's RPC:
 
 ```bash
 for name in FlareSystemsManager Relay VoterRegistry; do
@@ -152,7 +152,7 @@ for name in FlareSystemsManager Relay VoterRegistry; do
 done
 ```
 
-In an empty directory, make tee-proxy's key and the API key its `/direct` takes, readable only by you:
+In an empty directory, make fcc-proxy's key and the API key its `/direct` takes, readable only by you:
 
 ```bash
 (umask 077 && printf 'PRIVATE_KEY=%s\nDIRECT_API_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > proxy.env)
@@ -226,9 +226,9 @@ services:
 ```
 
 - The images are the ones [`internal/stack/stack.go`](internal/stack/stack.go) pins by digest: `RedisImage`, `ProxyImage` and `TunnelImage`.
-- `MODE: "1"` is tee-node's test mode, so the machine attests tee-node's test code hash on `TEST_PLATFORM`.
-- `user` is yours, `id -u` and `id -g`, so tee-proxy can read a private `proxy.toml`.
-- Publish only port 6662, tee-proxy's external API, and only on `127.0.0.1`; port 6661 serves tee-node without authentication and stays inside the stack.
+- `MODE: "1"` is fcc-node's test mode, so the machine attests fcc-node's test code hash on `TEST_PLATFORM`.
+- `user` is yours, `id -u` and `id -g`, so fcc-proxy can read a private `proxy.toml`.
+- Publish only port 6662, fcc-proxy's external API, and only on `127.0.0.1`; port 6661 serves fcc-node without authentication and stays inside the stack.
 - `host.docker.internal` reaches an indexer's database on your host.
 - Leave out `tunnel` when you bring your own public URL, forwarding to `127.0.0.1:6662`.
 
@@ -240,7 +240,7 @@ curl -s http://127.0.0.1:6662/info | jq '.teeInfo.lastSigningPolicyId, .machineD
 docker compose logs tunnel | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | grep -v '//api\.'
 ```
 
-`/info` answers once tee-proxy has read the chain and tee-node has started, within a few minutes.
+`/info` answers once fcc-proxy has read the chain and fcc-node has started, within a few minutes.
 `machineData` shows the extension's id, the owner, the governance's hash and the test code hash; `lastSigningPolicyId` must reach the chain's current reward epoch before the machine registers:
 
 ```bash
@@ -284,6 +284,6 @@ Requirements: Go 1.27.4 or higher, and gcc for the cgo run.
 The runner's tests use the scaffold's library, at the version `go.mod` requires, as their reference extension.
 `make test-fork` and `make test-live` need a scaffold checkout, `FCE_SCAFFOLD`: the module `go.mod` requires has no `launcher/`.
 `make test-fork` registers that checkout's extensions on a fork, and checks that `launcher/` here equals the checkout's, so it also needs Foundry (anvil and forge), Docker and the network; `FCE_FORK_URL` overrides the chain.
-`make test-live` sends real transactions on Coston2, deploying the checkout's template each time: it needs a funded keystore account, `FCE_LIVE_KEYSTORE`, and its password file, `FCE_LIVE_PASSWORD_FILE`; tee-proxy reads Coston2's public RPC, or the indexer database `FCE_LIVE_INDEXER_DB` names, a file as `fce run` takes.
+`make test-live` sends real transactions on Coston2, deploying the checkout's template each time: it needs a funded keystore account, `FCE_LIVE_KEYSTORE`, and its password file, `FCE_LIVE_PASSWORD_FILE`; fcc-proxy reads Coston2's public RPC, or the indexer database `FCE_LIVE_INDEXER_DB` names, a file as `fce run` takes.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.

@@ -20,45 +20,45 @@ func TestLauncherResult(t *testing.T) {
 	require.Error(t, launcherResult(&debug.BuildInfo{Path: "github.com/x/other"}).Advice)
 }
 
-func TestTeeNodeResult(t *testing.T) {
+func TestFCCNodeResult(t *testing.T) {
 	t.Parallel()
-	pin := &goModule{Path: teeNodeModule, Version: "v0.0.28", Sum: "h1:a="}
+	pin := &goModule{Path: fccNodeModule, Version: "v0.0.28", Sum: "h1:a="}
 	built := func(version, sum string) *debug.BuildInfo {
-		return &debug.BuildInfo{Path: teeNodeModule + "/cmd/extension", Main: debug.Module{Path: teeNodeModule, Version: version, Sum: sum}}
+		return &debug.BuildInfo{Path: fccNodeModule + "/cmd/extension", Main: debug.Module{Path: fccNodeModule, Version: version, Sum: sum}}
 	}
 
-	r := teeNodeResult(built("v0.0.28", "h1:a="), pin)
+	r := fccNodeResult(built("v0.0.28", "h1:a="), pin)
 	require.NoError(t, r.Advice)
 
-	require.Error(t, teeNodeResult(built("v0.0.27", "h1:b="), pin).Advice)
-	require.Error(t, teeNodeResult(built("v0.0.28", "h1:b="), pin).Advice)
-	require.Error(t, teeNodeResult(built("v0.0.28", "h1:a="), nil).Advice)
+	require.Error(t, fccNodeResult(built("v0.0.27", "h1:b="), pin).Advice)
+	require.Error(t, fccNodeResult(built("v0.0.28", "h1:b="), pin).Advice)
+	require.Error(t, fccNodeResult(built("v0.0.28", "h1:a="), nil).Advice)
 	other := built("v0.0.28", "h1:a=")
-	other.Path = teeNodeModule + "/cmd"
-	require.Error(t, teeNodeResult(other, pin).Advice)
+	other.Path = fccNodeModule + "/cmd"
+	require.Error(t, fccNodeResult(other, pin).Advice)
 	// a replacement, as a fork's own Dockerfile could build it
-	require.Error(t, teeNodeResult(built("(devel)", ""), pin).Advice)
+	require.Error(t, fccNodeResult(built("(devel)", ""), pin).Advice)
 }
 
-// TestTeeNodeEnv compares teeNodeEnv with the launch-policy label in the pinned tee-node's own Dockerfile.
-func TestTeeNodeEnv(t *testing.T) {
+// TestFCCNodeEnv compares fccNodeEnv with the launch-policy label in the pinned fcc-node's own Dockerfile.
+func TestFCCNodeEnv(t *testing.T) {
 	t.Parallel()
-	dir, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", teeNodeModule).Output()
+	dir, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", fccNodeModule).Output()
 	require.NoError(t, err)
-	require.NotEmpty(t, strings.TrimSpace(string(dir)), "tee-node isn't downloaded; run go mod download")
+	require.NotEmpty(t, strings.TrimSpace(string(dir)), "fcc-node isn't downloaded; run go mod download")
 	src, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(dir)), "Dockerfile"))
 	require.NoError(t, err)
 	m := regexp.MustCompile(`"` + regexp.QuoteMeta(labelEnv) + `"="([^"]*)"`).FindSubmatch(src)
-	require.NotNil(t, m, "no %s label in tee-node's Dockerfile", labelEnv)
-	assert.Equal(t, strings.Split(string(m[1]), ","), teeNodeEnv)
+	require.NotNil(t, m, "no %s label in fcc-node's Dockerfile", labelEnv)
+	assert.Equal(t, strings.Split(string(m[1]), ","), fccNodeEnv)
 }
 
-// TestTeeNodeImageFiles lists what the pinned tee-node's own image copies in, so a bump that adds a
-// file fails here: the scaffold's image has the binary as /app/tee-node and leaves out the
-// certificate, which tee-node v0.0.30 doesn't read.
-func TestTeeNodeImageFiles(t *testing.T) {
+// TestFCCNodeImageFiles lists what the pinned fcc-node's own image copies in, so a bump that adds a
+// file fails here: the scaffold's image has the binary as /app/fcc-node and leaves out the
+// certificate, which fcc-node v0.1.0 doesn't read.
+func TestFCCNodeImageFiles(t *testing.T) {
 	t.Parallel()
-	dir, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", teeNodeModule).Output()
+	dir, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", fccNodeModule).Output()
 	require.NoError(t, err)
 	src, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(dir)), "Dockerfile"))
 	require.NoError(t, err)

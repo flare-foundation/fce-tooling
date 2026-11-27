@@ -1,6 +1,6 @@
 // Package conformance checks an extension from the outside, whatever its
 // language: it starts the extension against a fake sign port, sends it actions
-// as tee-node does, and compares the answers with the extension's fixtures and
+// as fcc-node does, and compares the answers with the extension's fixtures and
 // with the rules every extension follows.
 package conformance
 
@@ -14,12 +14,12 @@ import (
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/flare-foundation/fcc-node/pkg/types"
 	"github.com/flare-foundation/go-flare-common/pkg/tee/op"
-	"github.com/flare-foundation/tee-node/pkg/types"
 )
 
 const (
-	// systemPrefix marks op types reserved for tee-node.
+	// systemPrefix marks op types reserved for fcc-node.
 	systemPrefix  = "F_"
 	statusPending = 2
 )
@@ -32,7 +32,7 @@ type Fixture struct {
 	Description string           `json:"description"`
 	Channel     types.ActionType `json:"channel"`
 	// SubmissionTag is the tag a direct action arrives with; empty means
-	// submit, as tee-proxy's /direct sets. Instructions always get threshold.
+	// submit, as fcc-proxy's /direct sets. Instructions always get threshold.
 	SubmissionTag types.SubmissionTag `json:"submissionTag,omitempty"`
 	OPType        op.Type             `json:"opType"`
 	OPCommand     op.Command          `json:"opCommand"`
@@ -119,7 +119,7 @@ func (f Fixture) validate() error {
 		}
 	}
 	if f.SubmissionTag != "" && f.Channel != types.Direct {
-		errs = append(errs, errors.New("a submission tag is for direct actions only: tee-node sends instructions with threshold"))
+		errs = append(errs, errors.New("a submission tag is for direct actions only: fcc-node sends instructions with threshold"))
 	}
 	if strings.HasPrefix(string(f.OPType), systemPrefix) {
 		errs = append(errs, fmt.Errorf("op type %q is reserved for the system", f.OPType))

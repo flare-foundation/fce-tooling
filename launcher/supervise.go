@@ -30,7 +30,7 @@ type supervisor struct {
 	sent      syscall.Signal // the signal the children were asked to stop with
 }
 
-// supervise starts tee-node, then the extension, and returns the exit code once both have ended.
+// supervise starts fcc-node, then the extension, and returns the exit code once both have ended.
 func supervise(cfg config, l *log.Logger) int {
 	// before the first start, so no exit goes unnoticed
 	sigs := make(chan os.Signal, 16)
@@ -38,7 +38,7 @@ func supervise(cfg config, l *log.Logger) int {
 	defer signal.Stop(sigs)
 
 	s := &supervisor{log: l, grace: cfg.grace}
-	if err := s.start("tee-node", []string{cfg.node}, os.Environ(), nil); err != nil {
+	if err := s.start("fcc-node", []string{cfg.node}, os.Environ(), nil); err != nil {
 		l.Print(err)
 		return exitFailure
 	}
@@ -184,7 +184,7 @@ func (s *supervisor) code() int {
 }
 
 // obeyed reports whether a child stopped as asked: with exit code 0, or ended
-// by the signal itself, as tee-node v0.0.30 does, having no signal handler.
+// by the signal itself, as fcc-node v0.1.0 does, having no signal handler.
 func obeyed(ws syscall.WaitStatus, sent syscall.Signal) bool {
 	return (ws.Exited() && ws.ExitStatus() == 0) || (ws.Signaled() && ws.Signal() == sent)
 }

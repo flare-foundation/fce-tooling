@@ -10,8 +10,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/flare-foundation/fcc-node/pkg/types"
 	"github.com/flare-foundation/fce-tooling/internal/fakenode"
-	"github.com/flare-foundation/tee-node/pkg/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,7 +28,7 @@ func pubkeyForms() []string {
 	}
 }
 
-// decrypt decrypts ct as tee-node's sign port does.
+// decrypt decrypts ct as fcc-node's sign port does.
 func decrypt(t *testing.T, ct []byte) []byte {
 	t.Helper()
 	srv := httptest.NewServer(fakenode.New())

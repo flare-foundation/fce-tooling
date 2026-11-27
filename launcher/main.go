@@ -1,11 +1,11 @@
-// Command launcher is the image's PID 1. It runs tee-node as root and the
+// Command launcher is the image's PID 1. It runs fcc-node as root and the
 // extension as a non-root user, and exits when either of them exits.
 //
 // Usage:
 //
 //	launcher --node PATH --uid UID [--gid GID] [--env NAMES] [--grace DURATION] -- COMMAND [ARGS...]
 //
-// tee-node gets the launcher's whole environment. The extension gets
+// fcc-node gets the launcher's whole environment. The extension gets
 // EXTENSION_PORT, SIGN_PORT, LOG_LEVEL, CHAIN_ID, EXTENSION_ID and the --env
 // names, each only when set, and runs with no capabilities, no supplementary
 // groups and no_new_privs. Both children share the launcher's stdin, stdout

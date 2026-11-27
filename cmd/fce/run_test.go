@@ -19,7 +19,7 @@ import (
 // TestLive runs a copy of the scaffold's template end to end on Coston2:
 // deploy, add-version -test, governance, run -detach behind a quick tunnel,
 // send, direct and stop. It sends real transactions signed with the keystore
-// FCE_LIVE_KEYSTORE (password in FCE_LIVE_PASSWORD_FILE), and tee-proxy reads
+// FCE_LIVE_KEYSTORE (password in FCE_LIVE_PASSWORD_FILE), and fcc-proxy reads
 // the chain through the RPC, or from the indexer database FCE_LIVE_INDEXER_DB
 // names if set; make test-live runs it.
 func TestLive(t *testing.T) {

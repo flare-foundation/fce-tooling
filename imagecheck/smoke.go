@@ -73,7 +73,7 @@ func (c *checker) procs(ctx context.Context, container string) ([]probe.Proc, er
 	out, err := c.d.probe(ctx, c.cfg.Image, c.cfg.Probe, "procs-"+container[len(c.d.prefix)+1:],
 		[]string{"--pid", "container:" + container}, "procs", "-children", "2", "-timeout", startup.String())
 	if err != nil {
-		return nil, fmt.Errorf("waiting for tee-node and the extension: %w", err)
+		return nil, fmt.Errorf("waiting for fcc-node and the extension: %w", err)
 	}
 	var procs []probe.Proc
 	if err := json.Unmarshal([]byte(out), &procs); err != nil {
@@ -108,7 +108,7 @@ func procResults(procs []probe.Proc, t target) []Result {
 		r1.Advice = fmt.Errorf("PID 1 runs as uid %v, gid %v", launcher.UID, launcher.GID)
 	}
 
-	r2 := Result{Name: "smoke: tee-node runs as root, with no_new_privs"}
+	r2 := Result{Name: "smoke: fcc-node runs as root, with no_new_privs"}
 	switch {
 	case node == nil:
 		r2.Advice = fmt.Errorf("no child of PID 1 runs %s", l.node)
@@ -147,9 +147,9 @@ func all(ids []uint32, want uint32) bool {
 	return true
 }
 
-// ports dials the container's three ports from another container: only tee-node's config port may answer.
+// ports dials the container's three ports from another container: only fcc-node's config port may answer.
 func (c *checker) ports(ctx context.Context, container string) Result {
-	r := Result{Name: "smoke: from another container, only tee-node's config port answers"}
+	r := Result{Name: "smoke: from another container, only fcc-node's config port answers"}
 	out, err := c.d.run(ctx, nil, "inspect", "-f", "{{json .NetworkSettings.Networks}}", container)
 	if err != nil {
 		r.Advice = err
@@ -196,7 +196,7 @@ func (c *checker) ports(ctx context.Context, container string) Result {
 	return r
 }
 
-// kill kills the extension in container: the launcher must stop tee-node and exit non-zero.
+// kill kills the extension in container: the launcher must stop fcc-node and exit non-zero.
 func (c *checker) kill(ctx context.Context, container string) Result {
 	r := Result{Name: "smoke: killing the extension stops the container, non-zero"}
 	if c.t.launchErr != nil {

@@ -1,6 +1,6 @@
 package main
 
-// nodeVars are tee-node's variables the extension also gets.
+// nodeVars are fcc-node's variables the extension also gets.
 var nodeVars = []string{"EXTENSION_PORT", "SIGN_PORT", "LOG_LEVEL", "CHAIN_ID", "EXTENSION_ID"}
 
 // extensionEnv is the extension's environment: nodeVars, then names, each only

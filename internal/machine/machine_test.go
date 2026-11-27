@@ -14,9 +14,9 @@ import (
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/flare-foundation/fcc-node/pkg/types"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/machinemanager"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/verification"
-	"github.com/flare-foundation/tee-node/pkg/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,7 +24,8 @@ import (
 // Coston2 vectors, read 2026-10-12: extension 66988's test machine (its /info,
 // its register calldata of 2026-09-18, its attestation result) and an
 // availability round of extension 0's keeper (the attester's result, the
-// confirmAvailability calldata that used it).
+// confirmAvailability calldata that used it). Result data re-encoded as base64,
+// as fcc-proxy v0.1.0 serves it.
 var (
 	tee66988   = common.HexToAddress("0xd33948e8401cf5F49C12529e9b9C6E62557A11b8")
 	proxy66988 = common.HexToAddress("0x2a3091e070E5DFa41c4f1a99BfcF77adC6b04B9D")
@@ -93,6 +94,16 @@ func TestRegistration(t *testing.T) {
 	info.DataSignature = info.DataSignature[:64]
 	_, _, err = Registration(info)
 	require.Error(t, err)
+}
+
+func TestDeclined(t *testing.T) {
+	t.Parallel()
+	r := readJSON[types.ActionResponse](t, "attest-66988.json")
+	assert.False(t, Declined(r))
+	r.Result.Status = StatusDeclined
+	assert.False(t, Declined(r), "signed by the TEE: a partial")
+	r.Signature = nil
+	assert.True(t, Declined(r))
 }
 
 func TestVerify(t *testing.T) {

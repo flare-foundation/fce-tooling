@@ -413,7 +413,7 @@ func addVersionCmd(ctx context.Context, args []string) int {
 	var test, relax bool
 	extra := func(fs *flag.FlagSet) {
 		fs.StringVar(&platforms, "platform", "", "the platforms the image may run on, comma-separated, such as GCP_AMD_SEV")
-		fs.BoolVar(&test, "test", false, "register tee-node's test code hash on "+chain.TestPlatform+" instead, for a machine in test mode")
+		fs.BoolVar(&test, "test", false, "register fcc-node's test code hash on "+chain.TestPlatform+" instead, for a machine in test mode")
 		fs.BoolVar(&relax, relaxFlag, false, relaxUsage)
 	}
 	return sessionCmd(ctx, "add-version", args, true, extra, func(s *session) error {
@@ -756,7 +756,7 @@ func (s *session) status(ctx context.Context) error {
 			name += ", built from commit " + v.Commit
 		}
 		if v.CodeHash == chain.TestCodeHash {
-			name += " (tee-node's test hash)"
+			name += " (fcc-node's test hash)"
 			testAllowed = err == nil && len(off) < len(v.Platforms)
 		}
 		add(name, err)
