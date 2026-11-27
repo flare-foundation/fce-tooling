@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/flare-foundation/fcc-node/pkg/types"
 	"github.com/flare-foundation/fce-go-scaffold/pkg/extension"
 	"github.com/flare-foundation/fce-tooling/internal/fakenode"
 	"github.com/flare-foundation/go-flare-common/pkg/logger"
 	"github.com/flare-foundation/go-flare-common/pkg/tee/instruction"
 	"github.com/flare-foundation/go-flare-common/pkg/tee/op"
-	"github.com/flare-foundation/tee-node/pkg/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,7 +28,7 @@ const (
 	directCommand op.Command = "DIRECT_ECHO"
 	onceCommand   op.Command = "ONCE"
 
-	// customTag is a direct tag the extension added, for an adapted tee-proxy.
+	// customTag is a direct tag the extension added, for an adapted fcc-proxy.
 	customTag types.SubmissionTag = "custom"
 )
 

@@ -57,12 +57,12 @@ func goodConfig() imageConfig {
 	var c imageConfig
 	c.Created = time.Unix(1790812800, 0).UTC()
 	c.Config.Env = []string{"PATH=/bin", "MODE=0", "SIGN_PORT=8888", "EXTENSION_PORT=8889"}
-	c.Config.Entrypoint = []string{"/app/launcher", "--node", "/app/tee-node", "--uid", "65532", "--env", "MY_VAR", "--", "/app/extension"}
+	c.Config.Entrypoint = []string{"/app/launcher", "--node", "/app/fcc-node", "--uid", "65532", "--env", "MY_VAR", "--", "/app/extension"}
 	c.Config.ExposedPorts = map[string]struct{}{"5500/tcp": {}}
 	c.Config.Labels = map[string]string{
 		labelTitle:   "my-extension",
 		labelVersion: "0.1.0",
-		labelEnv:     strings.Join(teeNodeEnv, ",") + ",MY_VAR",
+		labelEnv:     strings.Join(fccNodeEnv, ",") + ",MY_VAR",
 	}
 	return c
 }
@@ -87,7 +87,7 @@ func TestConfigResultsPass(t *testing.T) {
 	require.NoError(t, tg.launchErr)
 	assert.Equal(t, 8888, tg.signPort)
 	assert.Equal(t, 8889, tg.extPort)
-	assert.Equal(t, "/app/tee-node", tg.launch.node)
+	assert.Equal(t, "/app/fcc-node", tg.launch.node)
 	assert.Equal(t, []string{"/app/extension"}, tg.launch.command)
 }
 
@@ -111,8 +111,8 @@ func TestConfigResultsFail(t *testing.T) {
 		{"cmd", func(c *imageConfig) { c.Config.Cmd = []string{"x"} }, "ENTRYPOINT", false, false},
 		{"no entrypoint", func(c *imageConfig) { c.Config.Entrypoint = nil }, "ENTRYPOINT", false, true},
 		{"root extension", func(c *imageConfig) { c.Config.Entrypoint[4] = "0" }, "ENTRYPOINT", false, true},
-		{"tee-node's variable missing", func(c *imageConfig) {
-			c.Config.Labels[labelEnv] = strings.Join(teeNodeEnv[1:], ",") + ",MY_VAR"
+		{"fcc-node's variable missing", func(c *imageConfig) {
+			c.Config.Labels[labelEnv] = strings.Join(fccNodeEnv[1:], ",") + ",MY_VAR"
 		}, "variables", false, false},
 		{"mode overridable", func(c *imageConfig) { c.Config.Labels[labelEnv] += ",MODE" }, "variables", false, false},
 		{"label without --env", func(c *imageConfig) { c.Config.Labels[labelEnv] += ",OTHER" }, "variables", false, false},
@@ -145,7 +145,7 @@ func TestConfigResultsNoEpoch(t *testing.T) {
 	require.ErrorContains(t, res[0].Advice, "no SOURCE_DATE_EPOCH")
 }
 
-// An unset port is tee-node's default, so the smoke run still dials it.
+// An unset port is fcc-node's default, so the smoke run still dials it.
 func TestConfigResultsDefaultPorts(t *testing.T) {
 	t.Parallel()
 	c := goodConfig()

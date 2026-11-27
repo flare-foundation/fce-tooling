@@ -16,10 +16,10 @@ import (
 )
 
 // The launcher reaps every child of its process, so these tests run it in a
-// subprocess: this test binary, re-run as the launcher, the fake tee-node and
+// subprocess: this test binary, re-run as the launcher, the fake fcc-node and
 // the fake extension.
 
-// nodeModeVar selects the fake tee-node's mode; tee-node gets the whole environment.
+// nodeModeVar selects the fake fcc-node's mode; fcc-node gets the whole environment.
 const nodeModeVar = "LAUNCHER_TEST_NODE"
 
 const waitLimit = 10 * time.Second
@@ -37,7 +37,7 @@ func TestMain(m *testing.M) {
 }
 
 // fake acts as a child. It prints "<role>: ready", then by mode:
-//   - die: has no signal handler, so a stop signal ends it, as tee-node v0.0.30;
+//   - die: has no signal handler, so a stop signal ends it, as fcc-node v0.1.0;
 //   - obey: exits 0 on SIGTERM or SIGINT, as the template;
 //   - fail: exits 1 on SIGTERM or SIGINT;
 //   - ignore: ignores SIGTERM and SIGINT;
@@ -97,7 +97,7 @@ func statusLine(prefix string) string {
 // setup is one launcher run: the fake children's modes, and overrides.
 type setup struct {
 	node, ext string
-	nodePath  string   // tee-node's binary; this test binary when empty
+	nodePath  string   // fcc-node's binary; this test binary when empty
 	command   []string // the extension's command; this test binary in mode ext when empty
 	env       []string // added to the launcher's environment
 	flags     []string
@@ -269,17 +269,17 @@ func TestRequestedStop(t *testing.T) {
 	}{
 		{
 			name: "both obey SIGTERM", node: "die", ext: "obey", sig: syscall.SIGTERM, code: exitOK,
-			lines:  []string{"launcher: stopping: received terminated", "extension: got terminated", "launcher: tee-node ended by signal: terminated", "launcher: extension exited with code 0"},
+			lines:  []string{"launcher: stopping: received terminated", "extension: got terminated", "launcher: fcc-node ended by signal: terminated", "launcher: extension exited with code 0"},
 			absent: []string{"killing"},
 		},
 		{
 			name: "both obey SIGINT", node: "die", ext: "obey", sig: syscall.SIGINT, code: exitOK,
-			lines:  []string{"extension: got interrupt", "launcher: tee-node ended by signal: interrupt"},
+			lines:  []string{"extension: got interrupt", "launcher: fcc-node ended by signal: interrupt"},
 			absent: []string{"killing"},
 		},
 		{
-			name: "tee-node fails", node: "fail", ext: "obey", sig: syscall.SIGTERM, code: exitFailure,
-			lines: []string{"node: got terminated", "launcher: tee-node exited with code 1"},
+			name: "fcc-node fails", node: "fail", ext: "obey", sig: syscall.SIGTERM, code: exitFailure,
+			lines: []string{"node: got terminated", "launcher: fcc-node exited with code 1"},
 		},
 		{
 			name: "the extension ignores the stop", node: "die", ext: "ignore", grace: "300ms", sig: syscall.SIGTERM, code: exitFailure,
@@ -305,7 +305,7 @@ func TestChildEnds(t *testing.T) {
 	}{
 		{"the extension exits 0", "die", "exit0", "extension exited with code 0"},
 		{"the extension exits 3", "die", "exit3", "extension exited with code 3"},
-		{"tee-node exits 3", "exit3", "obey", "tee-node exited with code 3"},
+		{"fcc-node exits 3", "exit3", "obey", "fcc-node exited with code 3"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -319,11 +319,11 @@ func TestChildEnds(t *testing.T) {
 func TestStartFails(t *testing.T) {
 	t.Parallel()
 	missing := "/nonexistent/binary"
-	t.Run("tee-node", func(t *testing.T) {
+	t.Run("fcc-node", func(t *testing.T) {
 		t.Parallel()
 		l := launch(t, setup{nodePath: missing, ext: "obey"})
 		l.expect(t, l.finish(t), exitFailure, nil, "extension: ready")
-		if !strings.Contains(strings.Join(l.seen, "\n"), "launcher: starting tee-node: ") {
+		if !strings.Contains(strings.Join(l.seen, "\n"), "launcher: starting fcc-node: ") {
 			t.Errorf("no start error; output:\n%s", strings.Join(l.seen, "\n"))
 		}
 	})
@@ -355,7 +355,7 @@ func TestEnvironment(t *testing.T) {
 		t.Errorf("the extension's environment is %q, want %q", ext, want)
 	}
 	if !l.saw("node: env OTHER=y", "node: env MY_VAR=x") {
-		t.Error("tee-node didn't get the whole environment")
+		t.Error("fcc-node didn't get the whole environment")
 	}
 
 	l.signal(t, syscall.SIGTERM)

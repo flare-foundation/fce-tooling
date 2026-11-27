@@ -128,7 +128,7 @@ func TestFork(t *testing.T) {
 	require.Equal(t, 0, signed("governance", "-signers", addr.Hex(), "-threshold", "1"))
 	log = capture(t, func() { code = run(ctx, []string{"status", "-rpc", rpc, ext}) })
 	require.Equal(t, 0, code, log)
-	assert.Contains(t, log, "(tee-node's test hash)")
+	assert.Contains(t, log, "(fcc-node's test hash)")
 	assert.Contains(t, log, "WARN  the test hash is allowed")
 
 	// a call that sends no instruction: mined, nothing to wait for

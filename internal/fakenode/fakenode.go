@@ -1,4 +1,4 @@
-// Package fakenode fakes tee-node's sign port for tests: a fixed TEE key and
+// Package fakenode fakes fcc-node's sign port for tests: a fixed TEE key and
 // one fixed wallet key sign and decrypt, and posted results are recorded.
 package fakenode
 
@@ -16,8 +16,8 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/crypto/ecies"
+	"github.com/flare-foundation/fcc-node/pkg/types"
 	"github.com/flare-foundation/go-flare-common/pkg/tee/structs/wallet"
-	"github.com/flare-foundation/tee-node/pkg/types"
 )
 
 // key is a fixed, public test key, so signatures and fixtures are deterministic.
@@ -32,7 +32,7 @@ var walletID = crypto.Keccak256Hash([]byte("fakenode wallet"))
 // WalletKeyID is the id of the one wallet key the fake holds.
 const WalletKeyID uint64 = 0
 
-// Node serves the sign port as tee-node v0.0.30 does, with the same strict
+// Node serves the sign port as fcc-node v0.1.0 does, with the same strict
 // decoding: POST /sign, /decrypt and /result with the TEE key, and
 // GET /key-info, POST /sign and /decrypt with the wallet key. It is safe for
 // concurrent use.
@@ -78,7 +78,7 @@ func (n *Node) Results() []types.ActionResult {
 	return append([]types.ActionResult(nil), n.results...)
 }
 
-// sign signs as tee-node's /sign: EIP-191 over keccak256(message), V 0 or 1.
+// sign signs as fcc-node's /sign: EIP-191 over keccak256(message), V 0 or 1.
 func (n *Node) sign(w http.ResponseWriter, r *http.Request) {
 	var req types.SignRequest
 	if !decodeStrict(r, &req) || len(req.Message) == 0 {
@@ -93,7 +93,7 @@ func (n *Node) sign(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, types.SignResponse{Message: req.Message, Signature: sig})
 }
 
-// decrypt decrypts as tee-node's /decrypt: ECIES with the TEE key.
+// decrypt decrypts as fcc-node's /decrypt: ECIES with the TEE key.
 func (n *Node) decrypt(w http.ResponseWriter, r *http.Request) {
 	var req types.DecryptRequest
 	if !decodeStrict(r, &req) || len(req.EncryptedMessage) == 0 {
@@ -108,7 +108,7 @@ func (n *Node) decrypt(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, types.DecryptResponse{DecryptedMessage: plain})
 }
 
-// result records the result; tee-node would sign it and forward it to the proxy.
+// result records the result; fcc-node would sign it and forward it to the proxy.
 func (n *Node) result(w http.ResponseWriter, r *http.Request) {
 	var res types.ActionResult
 	if !decodeStrict(r, &res) {
@@ -120,7 +120,7 @@ func (n *Node) result(w http.ResponseWriter, r *http.Request) {
 	n.mu.Unlock()
 }
 
-// keyInfo answers as tee-node's /key-info: the key's existence proof, as JSON.
+// keyInfo answers as fcc-node's /key-info: the key's existence proof, as JSON.
 func (n *Node) keyInfo(w http.ResponseWriter, r *http.Request) {
 	if !walletKeyOf(w, r) {
 		return
@@ -140,7 +140,7 @@ func (n *Node) keyInfo(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// signWallet signs as tee-node's /sign/{walletId}/{keyId} with an EVM key:
+// signWallet signs as fcc-node's /sign/{walletId}/{keyId} with an EVM key:
 // keccak256(message), no prefix, V 0 or 1; it takes an empty message too.
 func (n *Node) signWallet(w http.ResponseWriter, r *http.Request) {
 	var req types.SignRequest
@@ -159,7 +159,7 @@ func (n *Node) signWallet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, types.SignResponse{Message: req.Message, Signature: sig})
 }
 
-// decryptWallet decrypts as tee-node's /decrypt/{walletId}/{keyId}: ECIES with the wallet key.
+// decryptWallet decrypts as fcc-node's /decrypt/{walletId}/{keyId}: ECIES with the wallet key.
 func (n *Node) decryptWallet(w http.ResponseWriter, r *http.Request) {
 	var req types.DecryptRequest
 	if !validKeyIDs(r) || !decodeStrict(r, &req) || len(req.EncryptedMessage) == 0 {
@@ -177,7 +177,7 @@ func (n *Node) decryptWallet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, types.DecryptResponse{DecryptedMessage: plain})
 }
 
-// walletKeyOf answers 400 for ids tee-node can't parse and 404 for a key the fake doesn't hold.
+// walletKeyOf answers 400 for ids fcc-node can't parse and 404 for a key the fake doesn't hold.
 func walletKeyOf(w http.ResponseWriter, r *http.Request) bool {
 	id, k, ok := keyIDs(r)
 	switch {
@@ -196,7 +196,7 @@ func validKeyIDs(r *http.Request) bool {
 	return ok
 }
 
-// keyIDs parses the path's ids as tee-node does: 32 bytes of hex, 0x optional, and a decimal uint64.
+// keyIDs parses the path's ids as fcc-node does: 32 bytes of hex, 0x optional, and a decimal uint64.
 func keyIDs(r *http.Request) (common.Hash, uint64, bool) {
 	id, err := hex.DecodeString(strings.TrimPrefix(strings.ToLower(r.PathValue("walletId")), "0x"))
 	if err != nil || len(id) != common.HashLength {

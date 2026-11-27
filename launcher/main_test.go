@@ -17,13 +17,13 @@ func TestParse(t *testing.T) {
 	}{
 		{
 			name: "full",
-			args: []string{"--node", "/app/tee-node", "--uid", "65532", "--gid", "65533", "--env", "A,B_1", "--env", "_C", "--grace", "3s", "--", "/app/extension", "-x"},
-			want: config{node: "/app/tee-node", command: []string{"/app/extension", "-x"}, uid: 65532, gid: 65533, env: []string{"A", "B_1", "_C"}, grace: 3 * time.Second},
+			args: []string{"--node", "/app/fcc-node", "--uid", "65532", "--gid", "65533", "--env", "A,B_1", "--env", "_C", "--grace", "3s", "--", "/app/extension", "-x"},
+			want: config{node: "/app/fcc-node", command: []string{"/app/extension", "-x"}, uid: 65532, gid: 65533, env: []string{"A", "B_1", "_C"}, grace: 3 * time.Second},
 		},
 		{
 			name: "defaults",
-			args: []string{"--node", "/app/tee-node", "--uid", "65532", "--", "/app/extension"},
-			want: config{node: "/app/tee-node", command: []string{"/app/extension"}, uid: 65532, gid: 65532, grace: defaultGrace},
+			args: []string{"--node", "/app/fcc-node", "--uid", "65532", "--", "/app/extension"},
+			want: config{node: "/app/fcc-node", command: []string{"/app/extension"}, uid: 65532, gid: 65532, grace: defaultGrace},
 		},
 		{name: "no node", args: []string{"--uid", "1", "--", "e"}, reason: "--node is required"},
 		{name: "no command", args: []string{"--node", "n", "--uid", "1"}, reason: "command is required"},

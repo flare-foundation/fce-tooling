@@ -1,6 +1,6 @@
 // Package stack runs a test machine for an extension with Docker Compose: the
-// extension's image in test mode, tee-proxy, Redis and, unless the developer
-// brings a public URL, a cloudflared quick tunnel. tee-proxy reads the chain
+// extension's image in test mode, fcc-proxy, Redis and, unless the developer
+// brings a public URL, a cloudflared quick tunnel. fcc-proxy reads the chain
 // through its RPC, or from an external indexer's database; the stack runs none.
 package stack
 
@@ -30,22 +30,22 @@ import (
 
 // The images the stack runs besides the extension's, pinned by digest.
 const (
-	ProxyImage  = "ghcr.io/flare-foundation/tee-proxy:v0.0.27@sha256:37b58ca8c5780f13e96956cc3381c3fea490dbe56cfdf215181833b8fee1ef81"
+	ProxyImage  = "ghcr.io/flare-foundation/tee-proxy:v0.1.0@sha256:2eaa440b5ab88d061be607d00ef891648e06a8142b5ab4e8b02fe905fa45d194"
 	RedisImage  = "redis:8.8.3-alpine@sha256:0b2b77d3ea5078274795e3177cdbdada8b96316684a38911d528534ed679b5ec"
 	TunnelImage = "cloudflare/cloudflared:2026.10.3@sha256:faa8e0a1475f137c910be6025f43c8e4092fdd35461b31e19fd1390657a1ff39"
 )
 
 // Platform is the platform a stack runs as unless told otherwise: the TEE's,
-// and the only one tee-proxy is built for; Docker emulates it on other hosts.
+// and the only one fcc-proxy is built for; Docker emulates it on other hosts.
 const Platform = "linux/amd64"
 
-// tee-proxy's ports inside the stack: internal for tee-node, external for everyone else.
+// fcc-proxy's ports inside the stack: internal for fcc-node, external for everyone else.
 const (
 	internalPort = 6661
 	ExternalPort = 6662
 )
 
-// DB is an indexer database tee-proxy reads, as tee-proxy's [db] table names it.
+// DB is an indexer database fcc-proxy reads, as fcc-proxy's [db] table names it.
 type DB struct {
 	Host     string `toml:"host"`
 	Port     int    `toml:"port"`
@@ -76,23 +76,23 @@ type Config struct {
 	Image       string
 	ChainID     uint64
 	ExtensionID *big.Int
-	// Owner registers the machine: tee-node's INITIAL_OWNER.
+	// Owner registers the machine: fcc-node's INITIAL_OWNER.
 	Owner     common.Address
 	Signers   []common.Address
 	Threshold uint64
-	// The contracts tee-proxy follows on chain.
+	// The contracts fcc-proxy follows on chain.
 	FlareSystemsManager, Relay, VoterRegistry common.Address
-	// DB is the indexer database tee-proxy reads; without it, tee-proxy reads the chain at RPC.
+	// DB is the indexer database fcc-proxy reads; without it, fcc-proxy reads the chain at RPC.
 	DB *DB
 	// RPC is the chain's JSON-RPC URL; it may carry an API key.
 	RPC string
-	// Port is the host port, on 127.0.0.1, of tee-proxy's external API; 0 lets Docker pick one.
+	// Port is the host port, on 127.0.0.1, of fcc-proxy's external API; 0 lets Docker pick one.
 	Port int
-	// Tunnel starts a cloudflared quick tunnel to tee-proxy's external API.
+	// Tunnel starts a cloudflared quick tunnel to fcc-proxy's external API.
 	Tunnel bool
 }
 
-// Stack is a Compose project kept in a private directory, which also holds tee-proxy's key.
+// Stack is a Compose project kept in a private directory, which also holds fcc-proxy's key.
 type Stack struct {
 	Dir, Project string
 	// Platform is Compose's DOCKER_DEFAULT_PLATFORM; empty leaves the environment's.
@@ -122,7 +122,7 @@ func (s Stack) Exists() bool {
 	return err == nil
 }
 
-// Write creates the stack's directory with tee-proxy's config, its key and the
+// Write creates the stack's directory with fcc-proxy's config, its key and the
 // direct actions' API key, and the Compose file. The directory must not exist.
 func (s Stack) Write(c Config, proxyKey *ecdsa.PrivateKey, directKey string) error {
 	if err := os.MkdirAll(filepath.Dir(s.Dir), 0o700); err != nil {
@@ -148,7 +148,7 @@ func (s Stack) Write(c Config, proxyKey *ecdsa.PrivateKey, directKey string) err
 	return nil
 }
 
-// proxyConfig is tee-proxy v0.0.27's config; it refuses unknown keys.
+// proxyConfig is fcc-proxy v0.1.0's config; it refuses unknown keys.
 func proxyConfig(c Config) ([]byte, error) {
 	type chain struct {
 		Source string `toml:"source"`
@@ -192,7 +192,7 @@ func proxyConfig(c Config) ([]byte, error) {
 	}
 	if c.DB == nil {
 		if c.RPC == "" {
-			return nil, errors.New("no chain source for tee-proxy: an indexer database or an RPC")
+			return nil, errors.New("no chain source for fcc-proxy: an indexer database or an RPC")
 		}
 		cfg.Chain = chain{Source: "rpc", URL: c.RPC}
 	}
@@ -296,7 +296,7 @@ func (s Stack) Down(ctx context.Context) error {
 // Remove removes the stack's directory, keys included.
 func (s Stack) Remove() error { return os.RemoveAll(s.Dir) }
 
-// Port is the host port of tee-proxy's external API.
+// Port is the host port of fcc-proxy's external API.
 func (s Stack) Port(ctx context.Context) (int, error) {
 	out, err := s.run(ctx, "port", "proxy", strconv.Itoa(ExternalPort))
 	if err != nil {
@@ -427,7 +427,7 @@ func (s Stack) SaveState(st *State) error {
 	return os.Rename(tmp, filepath.Join(s.Dir, "state.json"))
 }
 
-// DirectKey is the API key tee-proxy wants on direct actions.
+// DirectKey is the API key fcc-proxy wants on direct actions.
 func (s Stack) DirectKey() (string, error) {
 	b, err := os.ReadFile(filepath.Join(s.Dir, "proxy.env"))
 	if err != nil {

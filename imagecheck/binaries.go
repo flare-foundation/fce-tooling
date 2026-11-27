@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	teeNodeModule  = "github.com/flare-foundation/tee-node"
+	fccNodeModule  = "github.com/flare-foundation/fcc-node"
 	launcherModule = "github.com/flare-foundation/fce-launcher"
 )
 
@@ -26,17 +26,17 @@ type goModule struct {
 	Sum     string
 }
 
-// teeNodeResult checks the image's tee-node against want, go.mod's requirement.
-func teeNodeResult(bi *debug.BuildInfo, want *goModule) Result {
-	r := Result{Name: "binaries: tee-node at go.mod's version"}
+// fccNodeResult checks the image's fcc-node against want, go.mod's requirement.
+func fccNodeResult(bi *debug.BuildInfo, want *goModule) Result {
+	r := Result{Name: "binaries: fcc-node at go.mod's version"}
 	m := bi.Main
 	switch {
 	case want == nil:
-		r.Advice = fmt.Errorf("go.mod doesn't require %s", teeNodeModule)
-	case bi.Path != teeNodeModule+"/cmd/extension":
-		r.Advice = fmt.Errorf("--node runs %s, not %s/cmd/extension", bi.Path, teeNodeModule)
+		r.Advice = fmt.Errorf("go.mod doesn't require %s", fccNodeModule)
+	case bi.Path != fccNodeModule+"/cmd/extension":
+		r.Advice = fmt.Errorf("--node runs %s, not %s/cmd/extension", bi.Path, fccNodeModule)
 	case m.Version != want.Version || m.Sum != want.Sum:
-		r.Advice = fmt.Errorf("the image's tee-node is %s %s %s, go.mod requires %s %s",
+		r.Advice = fmt.Errorf("the image's fcc-node is %s %s %s, go.mod requires %s %s",
 			m.Path, m.Version, m.Sum, want.Version, want.Sum)
 	}
 	return r

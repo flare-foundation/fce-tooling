@@ -16,8 +16,8 @@ import (
 	"time"
 )
 
-// teeNodeEnv is tee-node's own launch-policy list, as its Dockerfile has it; a test compares it with the pinned tee-node's.
-var teeNodeEnv = []string{
+// fccNodeEnv is fcc-node's own launch-policy list, as its Dockerfile has it; a test compares it with the pinned fcc-node's.
+var fccNodeEnv = []string{
 	"LOG_LEVEL", "PROXY_URL", "INITIAL_OWNER", "EXTENSION_ID", "CHAIN_ID",
 	"GOVERNANCE_SIGNERS", "GOVERNANCE_THRESHOLD", "GOVERNANCE_SAFE", "GOVERNANCE_TEE_MANAGER",
 }
@@ -37,10 +37,10 @@ var fixedEnv = []string{"MODE", "SIGN_PORT", "EXTENSION_PORT"}
 // gitLabels carry the commit (buildx's BUILDX_GIT_LABELS), so the same code would hash differently at every commit.
 var gitLabels = []string{"org.opencontainers.image.revision", "org.opencontainers.image.source", "com.docker.image.source.entrypoint"}
 
-// configPort is tee-node's config port, the only one the image exposes.
+// configPort is fcc-node's config port, the only one the image exposes.
 const configPort = 5500
 
-// tee-node's ports when SIGN_PORT or EXTENSION_PORT is unset.
+// fcc-node's ports when SIGN_PORT or EXTENSION_PORT is unset.
 const (
 	defaultSignPort = 8888
 	defaultExtPort  = 8889
@@ -141,12 +141,12 @@ func configResults(c imageConfig, epoch int64, epochErr error) (res []Result, t 
 	}
 	var mode error
 	if env["MODE"] != "0" {
-		mode = fmt.Errorf("MODE is %s; tee-node defaults to 1, test mode, which attests a test code hash: set MODE=0", value("MODE"))
+		mode = fmt.Errorf("MODE is %s; fcc-node defaults to 1, test mode, which attests a test code hash: set MODE=0", value("MODE"))
 	}
 	res = append(res, Result{Name: "config: MODE=0", Err: mode})
 
 	var portErrs []error
-	// an unusable value stops tee-node at startup, which the boot check reports
+	// an unusable value stops fcc-node at startup, which the boot check reports
 	port := func(name string, def int) int {
 		n, err := strconv.Atoi(env[name])
 		if err != nil || n < 1 || n > 65535 || n == configPort {
@@ -166,7 +166,7 @@ func configResults(c imageConfig, epoch int64, epochErr error) (res []Result, t 
 	if _, ok := c.Config.ExposedPorts[want]; !ok || len(c.Config.ExposedPorts) != 1 {
 		exposed = fmt.Errorf("exposes %v; only %s", slices.Sorted(maps.Keys(c.Config.ExposedPorts)), want)
 	}
-	res = append(res, Result{Name: "config: only tee-node's config port exposed", Advice: exposed})
+	res = append(res, Result{Name: "config: only fcc-node's config port exposed", Advice: exposed})
 
 	var cmdErr error
 	t.entrypoint = c.Config.Entrypoint
@@ -195,9 +195,9 @@ func labelResults(labels map[string]string, launchEnv []string, launchOK bool) [
 			listed[name] = true
 		}
 	}
-	for _, n := range teeNodeEnv {
+	for _, n := range fccNodeEnv {
 		if !listed[n] {
-			envErrs = append(envErrs, fmt.Errorf("tee-node's %s missing", n))
+			envErrs = append(envErrs, fmt.Errorf("fcc-node's %s missing", n))
 		}
 	}
 	for _, n := range fixedEnv {
@@ -208,7 +208,7 @@ func labelResults(labels map[string]string, launchEnv []string, launchOK bool) [
 	if launchOK {
 		own := map[string]bool{}
 		for n := range listed {
-			if !slices.Contains(teeNodeEnv, n) && !slices.Contains(fixedEnv, n) {
+			if !slices.Contains(fccNodeEnv, n) && !slices.Contains(fixedEnv, n) {
 				own[n] = true
 			}
 		}
@@ -245,7 +245,7 @@ func labelResults(labels map[string]string, launchEnv []string, launchOK bool) [
 	}
 
 	return []Result{
-		{Name: "labels: the launch policy's variables match tee-node's and the launcher's --env", Advice: errors.Join(envErrs...)},
+		{Name: "labels: the launch policy's variables match fcc-node's and the launcher's --env", Advice: errors.Join(envErrs...)},
 		{Name: "labels: title and version", Err: errors.Join(meta...)},
 		{Name: "labels: launch policy and no git labels", Advice: errors.Join(policy...)},
 	}

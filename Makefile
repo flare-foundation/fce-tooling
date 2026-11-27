@@ -27,7 +27,7 @@ test-fork:
 
 # the template of the scaffold checkout FCE_SCAFFOLD end to end on Coston2: deploy, run behind a public quick tunnel, send, direct, stop.
 # Sends real transactions: needs a funded keystore (FCE_LIVE_KEYSTORE, FCE_LIVE_PASSWORD_FILE), Docker, forge
-# and the network. tee-proxy reads the chain through the public RPC, or from FCE_LIVE_INDEXER_DB's database if set.
+# and the network. fcc-proxy reads the chain through the public RPC, or from FCE_LIVE_INDEXER_DB's database if set.
 test-live:
 	@test -n "$$FCE_SCAFFOLD" -a -n "$$FCE_LIVE_KEYSTORE" -a -n "$$FCE_LIVE_PASSWORD_FILE" || \
 		{ echo "set FCE_SCAFFOLD, FCE_LIVE_KEYSTORE and FCE_LIVE_PASSWORD_FILE" >&2; exit 2; }

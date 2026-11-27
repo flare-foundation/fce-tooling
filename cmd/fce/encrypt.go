@@ -17,10 +17,10 @@ import (
 	"github.com/ethereum/go-ethereum/crypto/ecies"
 )
 
-// maxPlaintext is a direct action's message limit in tee-node; a ciphertext is longer still.
+// maxPlaintext is a direct action's message limit in fcc-node; a ciphertext is longer still.
 const maxPlaintext = 10 << 20
 
-// encryptCmd encrypts stdin to a TEE's public key, as tee-node's sign port decrypts, and prints the
+// encryptCmd encrypts stdin to a TEE's public key, as fcc-node's sign port decrypts, and prints the
 // ciphertext as hex. The plaintext comes from stdin, so it stays out of shell history and process lists.
 func encryptCmd(args []string, in io.Reader, out io.Writer) int {
 	fs := flag.NewFlagSet("encrypt", flag.ContinueOnError)
@@ -37,7 +37,7 @@ func encryptCmd(args []string, in io.Reader, out io.Writer) int {
 		return 1
 	}
 	if len(plain) > maxPlaintext {
-		fmt.Fprintf(os.Stderr, "the plaintext is over %d bytes, tee-node's limit for a direct action\n", maxPlaintext)
+		fmt.Fprintf(os.Stderr, "the plaintext is over %d bytes, fcc-node's limit for a direct action\n", maxPlaintext)
 		return 1
 	}
 	ct, err := encrypt(*pubkey, *tee, plain)
@@ -52,7 +52,7 @@ func encryptCmd(args []string, in io.Reader, out io.Writer) int {
 	return 0
 }
 
-// encrypt encrypts plain to pubkey with ECIES on secp256k1, as tee-node's /decrypt expects.
+// encrypt encrypts plain to pubkey with ECIES on secp256k1, as fcc-node's /decrypt expects.
 func encrypt(pubkey, tee string, plain []byte) ([]byte, error) {
 	pub, err := parsePubkey(pubkey)
 	if err != nil {

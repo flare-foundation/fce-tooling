@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/flare-foundation/fcc-node/pkg/types"
 	"github.com/flare-foundation/fce-go-scaffold/pkg/extension"
 	"github.com/flare-foundation/fce-tooling/internal/fakenode"
 	"github.com/flare-foundation/go-flare-common/pkg/logger"
 	"github.com/flare-foundation/go-flare-common/pkg/tee/op"
-	"github.com/flare-foundation/tee-node/pkg/types"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -273,7 +273,7 @@ func TestBrokenExtensionsFail(t *testing.T) {
 	}
 }
 
-// Posts that land out of order still match: tee-proxy keeps the highest.
+// Posts that land out of order still match: fcc-proxy keeps the highest.
 func TestPostsInStatusOrder(t *testing.T) {
 	t.Parallel()
 	f := goodFixtures()[1]

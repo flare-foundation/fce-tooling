@@ -47,8 +47,8 @@
 // platforms or those named, and pauses its machines in production there; the
 // registry can't undo it. status compares the record with the chain.
 //
-// run starts a test machine of the extension in dir, tee-node in test mode
-// with tee-proxy beside it, which reads the chain through the RPC, or from the
+// run starts a test machine of the extension in dir, fcc-node in test mode
+// with fcc-proxy beside it, which reads the chain through the RPC, or from the
 // indexer database -indexer-db names; it registers the machine, takes it to
 // production, and shows its logs until interrupted. Stopping it, on Ctrl-C or
 // with stop after -detach, pauses the machine on chain and removes it. send

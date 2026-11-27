@@ -1,4 +1,4 @@
-// Package machine talks to a TEE machine's tee-proxy over its external API:
+// Package machine talks to a TEE machine's fcc-proxy over its external API:
 // the signed TEE info a machine registers with, action results and their
 // signatures, availability proofs, and direct actions.
 package machine
@@ -18,18 +18,18 @@ import (
 	"github.com/ethereum/go-ethereum/accounts"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/flare-foundation/fcc-node/pkg/fdc"
+	"github.com/flare-foundation/fcc-node/pkg/types"
 	"github.com/flare-foundation/go-flare-common/pkg/abicoder"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/machinemanager"
 	"github.com/flare-foundation/go-flare-common/pkg/signing"
 	"github.com/flare-foundation/go-flare-common/pkg/tee/structs/fdc2"
-	"github.com/flare-foundation/tee-node/pkg/fdc"
-	"github.com/flare-foundation/tee-node/pkg/types"
 )
 
-// maxBody bounds what fce reads from a proxy; tee-proxy refuses results over 25 MiB.
+// maxBody bounds what fce reads from a proxy; fcc-proxy refuses results over 25 MiB.
 const maxBody = 32 << 20
 
-// Proxy is a machine's tee-proxy, at the base URL of its external API.
+// Proxy is a machine's fcc-proxy, at the base URL of its external API.
 type Proxy struct {
 	URL    string
 	Client *http.Client
@@ -126,7 +126,7 @@ func TeeID(k types.PublicKey) (common.Address, error) {
 }
 
 // signer recovers who signed TextHash(Payload{prefix, chainID, dataHash}), as
-// tee-node and tee-proxy sign.
+// fcc-node and fcc-proxy sign.
 func signer(prefix signing.Prefix, chainID uint64, dataHash common.Hash, sig []byte) (common.Address, error) {
 	h, err := signing.NewPayload(prefix, chainID, dataHash).Hash()
 	if err != nil {
@@ -167,8 +167,17 @@ func Registration(info *types.SignedTeeInfoResponse) (machinemanager.IMachineMan
 	if len(s) != 65 || s[64] > 1 {
 		return data, machinemanager.Signature{}, fmt.Errorf("the machine data's signature is not 65 bytes ending in 0 or 1: %s", s)
 	}
-	// tee-node signs R ‖ S ‖ V with V 0 or 1; the contract takes V 27 or 28
+	// fcc-node signs R ‖ S ‖ V with V 0 or 1; the contract takes V 27 or 28
 	return data, machinemanager.Signature{V: s[64] + 27, R: [32]byte(s[:32]), S: [32]byte(s[32:64])}, nil
+}
+
+// StatusDeclined is fcc-proxy's result for an instruction the data providers
+// declined: not the TEE's, so unsigned by it, and replaced by any result the TEE posts.
+const StatusDeclined = 255
+
+// Declined reports whether r is fcc-proxy's declined result, not the TEE's.
+func Declined(r *types.ActionResponse) bool {
+	return r.Result.Status == StatusDeclined && len(r.Signature) == 0
 }
 
 // Verify checks that the TEE tee signed the result, and the proxy proxy served it.

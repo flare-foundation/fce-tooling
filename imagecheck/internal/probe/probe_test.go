@@ -64,7 +64,7 @@ func TestWaitChildren(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	fakeProc(t, root, 1, 0, "/app/launcher\x00")
-	fakeProc(t, root, 7, 1, "/app/tee-node\x00")
+	fakeProc(t, root, 7, 1, "/app/fcc-node\x00")
 	// forked, not yet exec'd: still the launcher's argv
 	fakeProc(t, root, 8, 1, "/app/launcher\x00")
 

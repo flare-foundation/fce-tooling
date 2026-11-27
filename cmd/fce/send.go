@@ -20,11 +20,11 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/rpc"
+	teetypes "github.com/flare-foundation/fcc-node/pkg/types"
 	"github.com/flare-foundation/fce-tooling/internal/chain"
 	"github.com/flare-foundation/fce-tooling/internal/machine"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/instructions"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/machinemanager"
-	teetypes "github.com/flare-foundation/tee-node/pkg/types"
 )
 
 func sendCmd(ctx context.Context, args []string) int {
@@ -179,6 +179,9 @@ func waitResult(ctx context.Context, p machine.Proxy, id common.Hash, tag teetyp
 		r, err := p.Result(ctx, id, tag)
 		switch {
 		case err == nil:
+			if machine.Declined(r) {
+				return fmt.Errorf("the data providers declined the instruction, %s after sending", since(start))
+			}
 			if err := machine.Verify(r, chainID, tee, proxy); err != nil {
 				return err
 			}
@@ -213,7 +216,7 @@ func printResult(r *teetypes.ActionResponse, tee common.Address, start time.Time
 		return fmt.Errorf("status %d, %s after sending: %s", res.Status, since(start), res.Log)
 	}
 	stepOK("result", "status 1 from TEE %s, signed, %s after sending; %s %s, version %s", tee, since(start), chain.String32(res.OPType), chain.String32(res.OPCommand), res.Version)
-	fmt.Printf("      data %s\n", res.Data)
+	fmt.Printf("      data %s\n", hexutil.Bytes(res.Data))
 	return nil
 }
 

@@ -18,17 +18,17 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/flare-foundation/fcc-node/pkg/types"
 	"github.com/flare-foundation/fce-tooling/internal/fakenode"
 	"github.com/flare-foundation/go-flare-common/pkg/tee/instruction"
 	"github.com/flare-foundation/go-flare-common/pkg/tee/op"
-	"github.com/flare-foundation/tee-node/pkg/types"
 )
 
-// Mirrors tee-node v0.0.30; re-check on every tee-node bump.
+// Mirrors fcc-node v0.1.0; re-check on every fcc-node bump.
 const (
-	// actionTimeout is how long tee-node waits for an answer, body included (ProxyTimeout).
+	// actionTimeout is how long fcc-node waits for an answer, body included (ProxyTimeout).
 	actionTimeout = 2 * time.Second
-	// resultVersion is tee-node's result encoding version (EncodingVersion).
+	// resultVersion is fcc-node's result encoding version (EncodingVersion).
 	resultVersion = "1.0.0"
 )
 
@@ -45,7 +45,7 @@ var resultFields = []string{"id", "submissionTag", "status", "log", "opType", "o
 // Result is one check's outcome.
 type Result struct {
 	Name string
-	// Err is set when the extension broke a rule tee-node or tee-proxy depends on, or one of its own fixtures.
+	// Err is set when the extension broke a rule fcc-node or fcc-proxy depends on, or one of its own fixtures.
 	Err error
 	// Advice is set when the extension broke a convention.
 	Advice error
@@ -139,7 +139,7 @@ func (c *checker) run(ctx context.Context, fixtures []Fixture, postWait time.Dur
 		check("unknown op, "+string(ch), func(name string) verdict {
 			return c.refused(ctx, name, ch, "CONFORMANCE", "UNKNOWN_OP", []byte("x")).conventions()
 		})
-		// tee-node refuses these first; the extension should too
+		// fcc-node refuses these first; the extension should too
 		check("system op, "+string(ch), func(name string) verdict {
 			return c.refused(ctx, name, ch, "F_XRP", "PAY", []byte("x")).conventions()
 		})
@@ -205,7 +205,7 @@ func (c *checker) refused(ctx context.Context, name string, ch types.ActionType,
 	return c.sendRefused(ctx, id, tag, body)
 }
 
-// taggedThreshold sends f's message as a direct action tagged threshold: tee-proxy
+// taggedThreshold sends f's message as a direct action tagged threshold: fcc-proxy
 // picks a direct action's id, so its result could pass as an instruction's.
 func (c *checker) taggedThreshold(ctx context.Context, name string, f Fixture) verdict {
 	id := actionID(name)
@@ -219,7 +219,8 @@ func (c *checker) taggedThreshold(ctx context.Context, name string, f Fixture) v
 func (c *checker) undecodable(ctx context.Context, name string, ch types.ActionType) verdict {
 	id := actionID(name)
 	tag := tagOf(ch)
-	body, err := json.Marshal(types.Action{Data: types.ActionData{ID: id, Type: ch, SubmissionTag: tag, Message: []byte("not json")}})
+	// JSON, so it reaches the extension, but neither object fcc-node sends
+	body, err := json.Marshal(types.Action{Data: types.ActionData{ID: id, Type: ch, SubmissionTag: tag, Message: json.RawMessage(`"not an object"`)}})
 	if err != nil {
 		return verdict{errs: []error{fmt.Errorf("encoding the action: %w", err)}}
 	}
@@ -236,7 +237,7 @@ func (c *checker) sendRefused(ctx context.Context, id common.Hash, tag types.Sub
 	return v
 }
 
-// notAnAction: the extension can't echo an id, so it answers 400 and tee-node builds the failure itself.
+// notAnAction: the extension can't echo an id, so it answers 400 and fcc-node builds the failure itself.
 func (c *checker) notAnAction(ctx context.Context) error {
 	r, err := c.do(ctx, http.MethodPost, "/action", []byte("{"))
 	if err != nil {
@@ -303,7 +304,7 @@ func (c *checker) posts(ctx context.Context, wait time.Duration) verdict {
 			report(fmt.Errorf("action %s: %d posts, want %d", s.id.Hex(), len(got), len(s.posts)))
 			continue
 		}
-		// posts may land out of order; tee-proxy keeps the highest
+		// posts may land out of order; fcc-proxy keeps the highest
 		slices.SortStableFunc(got, func(a, b types.ActionResult) int { return cmp.Compare(rank(a.Status), rank(b.Status)) })
 		want := slices.Clone(s.posts)
 		slices.SortStableFunc(want, func(a, b Expected) int { return cmp.Compare(rank(a.Status), rank(b.Status)) })
@@ -323,7 +324,7 @@ func (c *checker) posts(ctx context.Context, wait time.Duration) verdict {
 	return v
 }
 
-// rank orders statuses as tee-proxy does: a final (0 or 1) outranks any other.
+// rank orders statuses as fcc-proxy does: a final (0 or 1) outranks any other.
 func rank(status uint8) int {
 	if status <= 1 {
 		return math.MaxUint8 + 1
@@ -442,7 +443,7 @@ func (e expect) check(got types.ActionResult) verdict {
 			byFixture("log", fmt.Sprintf("%q", got.Log), `"error: …"`)
 		}
 		if len(got.Data) != 0 {
-			byFixture("data", got.Data, "0x")
+			byFixture("data", hexutil.Bytes(got.Data), "0x")
 		}
 	} else {
 		if got.Status != e.status {
@@ -452,7 +453,7 @@ func (e expect) check(got types.ActionResult) verdict {
 			byFixture("log", fmt.Sprintf("%q", got.Log), fmt.Sprintf("%q", e.log))
 		}
 		if !bytes.Equal(got.Data, e.data) {
-			byFixture("data", got.Data, hexutil.Bytes(e.data))
+			byFixture("data", hexutil.Bytes(got.Data), hexutil.Bytes(e.data))
 		}
 	}
 	if len(got.AdditionalResultStatus) != 0 {
@@ -464,8 +465,8 @@ func (e expect) check(got types.ActionResult) verdict {
 	return v
 }
 
-// action builds the body tee-node would post, optionally with a field from a
-// future tee-node at each level.
+// action builds the body fcc-node would post, optionally with a field from a
+// future fcc-node at each level.
 func action(id common.Hash, ch types.ActionType, tag types.SubmissionTag, opID types.OpID, msg []byte, unknown bool) ([]byte, error) {
 	var inner any = types.DirectInstruction{OPType: opID.OPType, OPCommand: opID.OPCommand, Message: msg}
 	if ch == types.Instruction {
@@ -518,7 +519,7 @@ func actionID(check string) common.Hash {
 	return crypto.Keccak256Hash([]byte("conformance: " + check))
 }
 
-// tagOf is the tag each channel arrives with by default: threshold, or submit from tee-proxy's /direct.
+// tagOf is the tag each channel arrives with by default: threshold, or submit from fcc-proxy's /direct.
 func tagOf(ch types.ActionType) types.SubmissionTag {
 	if ch == types.Instruction {
 		return types.Threshold
