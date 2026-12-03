@@ -16,3 +16,4 @@
 - `fce send` and `fce run` report an instruction the data providers declined instead of a bad signature.
 - `fce run` opens the quick tunnel again when trycloudflare refuses it, up to five times.
 - `fce encrypt -pubkey` takes hex without `0x` too, and `fce wallet` prints public keys with it.
+- `fce conformance` closes its own idle connections before the SIGTERM: a spare one held up the extension's shutdown, failing "exit code 0 after SIGTERM" now and then.
