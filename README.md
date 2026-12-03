@@ -14,6 +14,9 @@
 
 `fce`, the CLI for Flare Confidential Compute extensions built from the [extension scaffold](https://github.com/flare-foundation/fce-go-scaffold).
 
+`fce` is a development tool: it builds, checks, deploys and tests extensions, signing with one keystore account, and doesn't operate an extension in production.
+In production, a Safe or a contract holds the extension's roles and makes their calls itself; the scaffold's [docs/owners.md](https://github.com/flare-foundation/fce-go-scaffold/blob/main/docs/owners.md) describes how.
+
 > **Work in progress.**
 > So far it checks and builds extensions: conformance, the image, its reproducibility and the image checks; it encrypts secrets to a TEE; it deploys and registers extensions on a chain; it runs a test machine of an extension and sends it instructions and direct actions; and it sets up wallets whose keys that machine, or another of the extension's, holds.
 > Restoring a wallet key on another machine comes later.
@@ -297,7 +300,7 @@ A test machine, such as fce run's, has no TEE, and its operator can read its mem
 
 ## Production
 
-`fce` doesn't run production machines yet.
+`fce` doesn't run production machines or operate a production extension.
 The scaffold's [docs/production.md](https://github.com/flare-foundation/fce-go-scaffold/blob/main/docs/production.md) drafts running one, a work in progress; it builds on [By hand](#by-hand).
 
 ## Checks
