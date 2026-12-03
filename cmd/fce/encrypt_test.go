@@ -26,6 +26,7 @@ func pubkeyForms() []string {
 		xy,
 		xy[2:],
 		"0x04" + xy[2:],
+		"0X" + xy[2:],
 	}
 }
 
