@@ -437,26 +437,35 @@ var quickTunnel = regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`)
 // ErrNoTunnelURL means cloudflared hasn't logged its quick tunnel's URL yet.
 var ErrNoTunnelURL = errors.New("no quick tunnel URL yet")
 
+// ErrTunnelRefused means trycloudflare refused the quick tunnel, as it does now and then.
+var ErrTunnelRefused = errors.New("trycloudflare refused the quick tunnel")
+
 // TunnelURL is the quick tunnel's URL, from cloudflared's log.
 func (s Stack) TunnelURL(ctx context.Context) (string, error) {
 	var b bytes.Buffer
 	if err := s.Logs(ctx, &b, false, 200, "tunnel"); err != nil {
 		return "", err
 	}
-	if u := tunnelURL(b.String()); u != "" {
-		return u, nil
-	}
-	return "", ErrNoTunnelURL
+	return tunnelURL(b.String())
 }
 
-func tunnelURL(log string) string {
+// Recreate replaces service's container, with fresh logs.
+func (s Stack) Recreate(ctx context.Context, service string) error {
+	_, err := s.run(ctx, "up", "--detach", "--no-deps", "--force-recreate", service)
+	return err
+}
+
+func tunnelURL(log string) (string, error) {
 	for _, u := range quickTunnel.FindAllString(log, -1) {
 		// cloudflared's own API, in its request and error lines
 		if u != "https://api.trycloudflare.com" {
-			return u
+			return u, nil
 		}
 	}
-	return ""
+	if strings.Contains(log, "quick tunnel provisioning failed") {
+		return "", ErrTunnelRefused
+	}
+	return "", ErrNoTunnelURL
 }
 
 // State is what a run did, kept so fce stop can undo it.

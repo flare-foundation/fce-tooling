@@ -14,3 +14,4 @@
 
 - fcc-node v0.1.0 replaces tee-node v0.0.30, and fcc-proxy v0.1.0 replaces tee-proxy v0.0.27: `fce` speaks fcc-node's wire format, so it checks and runs forks of scaffold v0.0.2, whose `fce-version` names `v0.2`.
 - `fce send` and `fce run` report an instruction the data providers declined instead of a bad signature.
+- `fce run` opens the quick tunnel again when trycloudflare refuses it, up to five times.

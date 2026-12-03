@@ -131,6 +131,7 @@ It needs:
   It names a TOML file with the database's `host`, `port`, `database`, `username` and `password`; keep it private.
 - A public URL, where the data providers and the availability check reach the machine.
   fce opens a cloudflared quick tunnel by default; `-url` takes your own, which must forward to fcc-proxy's external API, on the `127.0.0.1` port `-port` sets.
+  trycloudflare refuses a quick tunnel now and then; fce tries again every 30 seconds, five times in all.
 
 `fce run` checks the chain first, builds the image with `make image`, and starts fcc-node with it, fcc-proxy and Redis.
 Only fcc-proxy's external API leaves the stack: on `127.0.0.1`, and through the tunnel if fce opened one.

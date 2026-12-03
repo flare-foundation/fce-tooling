@@ -545,18 +545,49 @@ func (s *session) waitInfo(ctx context.Context, st stack.Stack, local machine.Pr
 	return info, nil
 }
 
+// waitTunnel waits for the quick tunnel's URL, starting cloudflared again when trycloudflare refuses.
 func waitTunnel(ctx context.Context, st stack.Stack) (string, error) {
-	var u string
-	err := poll(ctx, st, time.Now().Add(time.Minute), time.Second, func() (bool, error) {
-		var err error
-		u, err = st.TunnelURL(ctx)
-		return err == nil, nil
-	})
-	if errors.Is(err, errTimeout) {
-		return "", errors.New("cloudflared logged no quick tunnel URL in a minute")
+	const tries = 5
+	for try := 1; ; try++ {
+		var u string
+		refused := false
+		look := func() bool {
+			var err error
+			u, err = st.TunnelURL(ctx)
+			refused = errors.Is(err, stack.ErrTunnelRefused)
+			return err == nil || refused
+		}
+		// cloudflared exits once refused: that isn't the stack stopping
+		check := func() error {
+			if look() {
+				return nil
+			}
+			return alive(ctx, st)
+		}
+		err := pollUntil(ctx, check, time.Now().Add(time.Minute), time.Second, func() (bool, error) { return look(), nil })
+		switch {
+		case errors.Is(err, errTimeout):
+			return "", errors.New("cloudflared logged no quick tunnel URL in a minute")
+		case err != nil:
+			return "", err
+		case !refused:
+			return u, nil
+		case try == tries:
+			return "", fmt.Errorf("trycloudflare refused a quick tunnel %d times: try again later, or give -url", tries)
+		}
+		fmt.Printf("WARN  tunnel: trycloudflare refused a quick tunnel; trying again in %s (%d of %d)\n", tunnelRetry, try, tries-1)
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(tunnelRetry):
+		}
+		if err := st.Recreate(ctx, "tunnel"); err != nil {
+			return "", err
+		}
 	}
-	return u, err
 }
+
+const tunnelRetry = 30 * time.Second
 
 // waitPublic waits until url serves the machine, as relays and verifiers will reach it.
 func waitPublic(ctx context.Context, st stack.Stack, u string, teeID common.Address) error {

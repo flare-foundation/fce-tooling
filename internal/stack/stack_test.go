@@ -242,8 +242,13 @@ func TestTunnelURL(t *testing.T) {
 tunnel-1  | 2026-10-12T12:00:01Z ERR failed to reach https://api.trycloudflare.com, retrying
 tunnel-1  | 2026-10-12T12:00:02Z INF |  Your quick Tunnel has been created! Visit it at (it may take some time to be reachable):  |
 tunnel-1  | 2026-10-12T12:00:02Z INF |  https://brave-otter-lake-sky.trycloudflare.com                                            |`
-	assert.Equal(t, "https://brave-otter-lake-sky.trycloudflare.com", tunnelURL(log))
-	assert.Empty(t, tunnelURL("tunnel-1  | ERR failed to reach https://api.trycloudflare.com"))
+	u, err := tunnelURL(log)
+	require.NoError(t, err)
+	assert.Equal(t, "https://brave-otter-lake-sky.trycloudflare.com", u)
+	_, err = tunnelURL("tunnel-1  | ERR failed to reach https://api.trycloudflare.com")
+	require.ErrorIs(t, err, ErrNoTunnelURL)
+	_, err = tunnelURL("tunnel-1  | quick tunnel provisioning failed with status 429: [10000] Tunnelstore request failed")
+	require.ErrorIs(t, err, ErrTunnelRefused)
 }
 
 func keys[V any](m map[string]V) []string {
