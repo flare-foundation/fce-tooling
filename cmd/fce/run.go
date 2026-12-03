@@ -14,6 +14,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ethereum/go-ethereum"
@@ -169,8 +170,17 @@ func (s *session) running() ([]stack.Running, error) {
 	if err != nil {
 		return nil, err
 	}
-	return stack.Find(base, s.c.Name, s.ext.Root, s.ext.Dir)
+	rs, bad, err := stack.Find(base, s.c.Name, s.ext.Root, s.ext.Dir)
+	for _, e := range bad {
+		if _, done := unreadableWarned.LoadOrStore(e.Error(), true); !done {
+			fmt.Printf("WARN  skipping a machine whose state is unreadable: %v\n", e)
+		}
+	}
+	return rs, err
 }
+
+// unreadableWarned are the unreadable states running warned about: once each.
+var unreadableWarned sync.Map
 
 // run starts a test machine for the extension and takes it to production:
 // register (r), the TEE's attestation of the challenge, the availability check
@@ -559,6 +569,14 @@ func waitTunnel(ctx context.Context, st stack.Stack) (string, error) {
 		}
 		// cloudflared exits once refused: that isn't the stack stopping
 		check := func() error {
+			if look() {
+				return nil
+			}
+			exited, err := st.Exited(ctx)
+			if err != nil || len(exited) == 0 {
+				return err
+			}
+			// it may have logged the refusal and exited since the last look
 			if look() {
 				return nil
 			}

@@ -41,9 +41,10 @@ func TestCheckName(t *testing.T) {
 func TestFind(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
-	got, err := Find(filepath.Join(base, "none"), "coston2", "/fork", "template")
+	got, bad, err := Find(filepath.Join(base, "none"), "coston2", "/fork", "template")
 	require.NoError(t, err)
 	assert.Empty(t, got)
+	assert.Empty(t, bad)
 
 	save := func(name string, st *State) Stack {
 		s := For(base, "coston2", "/fork", "template", name)
@@ -59,8 +60,17 @@ func TestFind(t *testing.T) {
 	require.NoError(t, os.MkdirAll(other.Dir, 0o700))
 	require.NoError(t, other.SaveState(&State{Chain: "coston2", Root: "/fork", Dir: "direct"}))
 
-	got, err = Find(base, "coston2", "/fork", "template")
+	broken := For(base, "coston2", "/fork", "template", "e")
+	require.NoError(t, os.MkdirAll(broken.Dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(broken.Dir, "state.json"), []byte("{"), 0o600))
+	otherBroken := For(base, "coston2", "/fork", "capsule", "")
+	require.NoError(t, os.MkdirAll(otherBroken.Dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(otherBroken.Dir, "state.json"), []byte("{"), 0o600))
+
+	got, bad, err = Find(base, "coston2", "/fork", "template")
 	require.NoError(t, err)
+	require.Len(t, bad, 1, "another extension's broken state isn't reported")
+	assert.ErrorContains(t, bad[0], broken.Dir)
 	require.Len(t, got, 2)
 	assert.Equal(t, def.Dir, got[0].Dir)
 	assert.Equal(t, b.Dir, got[1].Dir)

@@ -14,6 +14,7 @@
 
 - fcc-node v0.1.0 replaces tee-node v0.0.30, and fcc-proxy v0.1.0 replaces tee-proxy v0.0.27: `fce` speaks fcc-node's wire format, so it checks and runs forks of scaffold v0.0.2, whose `fce-version` names `v0.2`.
 - `fce send` and `fce run` report an instruction the data providers declined instead of a bad signature.
-- `fce run` opens the quick tunnel again when trycloudflare refuses it, up to five times.
+- `fce run` opens the quick tunnel again when trycloudflare refuses it, up to five times, also when cloudflared exits just after logging the refusal.
+- `fce` warns about a machine of the extension whose `state.json` it can't read, instead of skipping it.
 - `fce encrypt -pubkey` takes hex without `0x`, or with `0X`, too, and `fce wallet` prints public keys with it.
 - `fce conformance` closes its own idle connections before the SIGTERM: a spare one held up the extension's shutdown, failing "exit code 0 after SIGTERM" now and then.

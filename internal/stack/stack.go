@@ -109,9 +109,12 @@ func For(base, chain, root, dir, name string) Stack {
 		id, key = id+"\x00"+name, key+"-"+name
 	}
 	sum := sha256.Sum256([]byte(id))
-	key = regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(key), "-") + "-" + hex.EncodeToString(sum[:4])
+	key = keyChars.ReplaceAllString(strings.ToLower(key), "-") + "-" + hex.EncodeToString(sum[:4])
 	return Stack{Dir: filepath.Join(base, key), Project: "fce-" + key, Platform: Platform}
 }
+
+// keyChars are what a stack's key replaces with a dash.
+var keyChars = regexp.MustCompile(`[^a-z0-9]+`)
 
 var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,15}$`)
 
@@ -136,33 +139,37 @@ type Running struct {
 }
 
 // Find is the stacks under base of extension dir in the fork at root on chain
-// that have a state, the default machine's first, then by name.
-func Find(base, chain, root, dir string) ([]Running, error) {
+// that have a state, the default machine's first, then by name; unreadable
+// are the errors reading the states of stacks that may be the extension's.
+func Find(base, chain, root, dir string) (found []Running, unreadable []error, err error) {
 	entries, err := os.ReadDir(base)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []Running
 	def := For(base, chain, root, dir, "")
+	prefix := keyChars.ReplaceAllString(strings.ToLower(chain+"-"+dir), "-") + "-"
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
 		s := Stack{Dir: filepath.Join(base, e.Name()), Project: "fce-" + e.Name(), Platform: Platform}
 		st, err := s.LoadState()
+		if err != nil && strings.HasPrefix(e.Name(), prefix) {
+			unreadable = append(unreadable, err)
+		}
 		if err != nil || st == nil {
 			continue
 		}
 		mine := st.Chain == chain && st.Root == root && st.Dir == dir
 		if s.Dir == def.Dir || mine && st.Name != "" && s.Dir == For(base, chain, root, dir, st.Name).Dir {
-			out = append(out, Running{s, st})
+			found = append(found, Running{s, st})
 		}
 	}
-	slices.SortFunc(out, func(a, b Running) int { return strings.Compare(a.State.Name, b.State.Name) })
-	return out, nil
+	slices.SortFunc(found, func(a, b Running) int { return strings.Compare(a.State.Name, b.State.Name) })
+	return found, unreadable, nil
 }
 
 // Base is where stacks live: the user's cache directory.
