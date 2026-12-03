@@ -73,7 +73,7 @@ func encrypt(pubkey, tee string, plain []byte) ([]byte, error) {
 	return ct, nil
 }
 
-// parsePubkey reads {"x","y"}, as the proxy's GET /info serves it, or x then y in hex, with or without the 0x04 prefix.
+// parsePubkey reads {"x","y"}, as the proxy's GET /info serves it, or x then y in hex, with or without 0x and the 04 prefix.
 func parsePubkey(s string) (*ecdsa.PublicKey, error) {
 	s = strings.TrimSpace(s)
 	var b []byte
@@ -87,7 +87,7 @@ func parsePubkey(s string) (*ecdsa.PublicKey, error) {
 		b = append(xy.X.Bytes(), xy.Y.Bytes()...)
 	} else {
 		var err error
-		if b, err = hexutil.Decode(s); err != nil {
+		if b, err = hexutil.Decode("0x" + strings.TrimPrefix(s, "0x")); err != nil {
 			return nil, fmt.Errorf("decoding: %w", err)
 		}
 	}

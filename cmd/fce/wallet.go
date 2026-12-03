@@ -905,7 +905,7 @@ func (ws *walletSession) describe(ctx context.Context, w io.Writer, walletID com
 		if len(held) == 0 {
 			held = append(held, "no TEE: the key is lost")
 		}
-		fmt.Fprintf(w, "%s  key %d: address %s, public key %x, held by %s\n", indent, k, addr, pub, strings.Join(held, ", ")) //nolint:errcheck // stdout
+		fmt.Fprintf(w, "%s  key %d: address %s, public key %#x, held by %s\n", indent, k, addr, pub, strings.Join(held, ", ")) //nolint:errcheck // stdout
 	}
 	return nil
 }
