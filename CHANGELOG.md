@@ -5,6 +5,7 @@
 ### Added
 
 - `fce`, the CLI for extensions built from the extension scaffold: conformance, the image checks and reproducibility; encrypting secrets to a TEE; deploying and registering extensions; running test machines and sending them instructions and direct actions.
+- `fce wallet`: wallets of EVM keys that machines of the extension generate and hold, fce run's or any in production `-tee` names: `create`, `add-key` once per key, and `enable`, or all three for one key; `fce status` shows the wallets, their keys and each key's holders.
 
 ### Changed
 

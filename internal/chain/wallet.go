@@ -134,6 +134,13 @@ func (w *Wallet) Close() {
 	}
 }
 
+// PublicKey is the wallet's public key, X and Y.
+func (w *Wallet) PublicKey() (x, y [32]byte) {
+	w.key.X.FillBytes(x[:])
+	w.key.Y.FillBytes(y[:])
+	return x, y
+}
+
 // Opts are the transaction options that sign with the wallet's key on c.
 func (w *Wallet) Opts(ctx context.Context, c *Chain) (*bind.TransactOpts, error) {
 	o, err := bind.NewKeyedTransactorWithChainID(w.key, c.ID)

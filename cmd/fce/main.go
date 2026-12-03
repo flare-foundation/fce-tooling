@@ -17,6 +17,10 @@
 //	fce stop (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] dir
 //	fce send (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-value wei] [-timeout duration] dir (signature [args...] | calldata)
 //	fce direct (-chain name | -rpc url) [-timeout duration] dir opType opCommand [message]
+//	fce wallet (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-tee address] [-proxy url] [-timeout duration] dir
+//	fce wallet create (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] dir
+//	fce wallet add-key (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-tee address] [-proxy url] [-timeout duration] dir
+//	fce wallet enable (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-threshold n] dir
 //	fce version
 //
 // Each dir is an extension directory in a scaffold fork, such as ./template.
@@ -55,6 +59,16 @@
 // calls the extension's contract and waits for the result of each instruction
 // the call sent; direct posts a direct action to the running machine and waits
 // for its result. Both check the TEE's and the proxy's signatures.
+//
+// wallet sets up wallets of EVM keys that machines of the extension generate
+// and hold. create lets the signer own the extension's wallet projects, creates
+// the project once, then a wallet with the signer as its only admin; add-key
+// has a machine in production, fce run's or the one -tee names, generate a key
+// and confirms it with the machine's signed proof, once per key; enable sets
+// the multisig threshold and enables the wallet, which then takes no more keys.
+// Without a subcommand, wallet runs all three for one key. Each step is skipped
+// when done, so a rerun finishes what is left. The chain keeps the wallets, keys
+// and holders; the deployment record only what wallet sent and hasn't finished.
 package main
 
 import (
@@ -87,6 +101,10 @@ const usage = `usage:
   fce stop (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] dir
   fce send (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-value wei] [-timeout duration] dir (signature [args...] | calldata)
   fce direct (-chain name | -rpc url) [-timeout duration] dir opType opCommand [message]
+  fce wallet (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-tee address] [-proxy url] [-timeout duration] dir
+  fce wallet create (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] dir
+  fce wallet add-key (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-tee address] [-proxy url] [-timeout duration] dir
+  fce wallet enable (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-threshold n] dir
   fce version`
 
 // relaxFlag is the i-know-what-im-doing mode's flag; fork.RelaxFile turns it on per extension.
@@ -133,6 +151,8 @@ func run(ctx context.Context, args []string) int {
 		return sendCmd(ctx, args[1:])
 	case "direct":
 		return directCmd(ctx, args[1:])
+	case "wallet":
+		return walletCmd(ctx, args[1:])
 	case "version":
 		fmt.Println("fce", version())
 		return 0

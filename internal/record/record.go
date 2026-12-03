@@ -31,6 +31,8 @@ type Record struct {
 	ExtensionID *uint64      `json:"extensionId,omitempty"`
 	Versions    []Version    `json:"versions,omitempty"`
 	Governance  *Governance  `json:"governance,omitempty"`
+	// WalletProject is the extension's wallet project, by fce wallet.
+	WalletProject *WalletProject `json:"walletProject,omitempty"`
 }
 
 // Version is a code hash the extension allows, by ExtensionManager.addTeeVersion.
@@ -49,6 +51,33 @@ type Version struct {
 type Governance struct {
 	Signers   []common.Address `json:"signers"`
 	Threshold uint64           `json:"threshold"`
+}
+
+// WalletProject is a wallet project, by WalletProjectManager.createProject; its key type and
+// signing algorithm are fixed for good. The chain holds its wallets, their keys and the keys'
+// holders; the record keeps only what fce wallet sent and hasn't finished.
+type WalletProject struct {
+	// CreateTx is createProject's transaction, recorded before it is mined: the id is only in its receipt.
+	CreateTx    *common.Hash `json:"createTx,omitempty"`
+	ID          *common.Hash `json:"id,omitempty"`
+	KeyType     string       `json:"keyType"`
+	SigningAlgo string       `json:"signingAlgo"`
+	// CreateWalletTx is createWallet's transaction, recorded before it is mined.
+	CreateWalletTx *common.Hash `json:"createWalletTx,omitempty"`
+	// Wallet is the wallet fce wallet is setting up, until it is enabled.
+	Wallet *common.Hash `json:"wallet,omitempty"`
+	// Keys are the keys asked for and not yet confirmed.
+	Keys []PendingKey `json:"keys,omitempty"`
+}
+
+// PendingKey is a key a TEE was asked to generate: addKey's transaction, recorded before it is
+// mined, then the key id and the KEY_GENERATE instruction its receipt names.
+type PendingKey struct {
+	Wallet      common.Hash    `json:"wallet"`
+	TEE         common.Address `json:"tee"`
+	AddKeyTx    *common.Hash   `json:"addKeyTx,omitempty"`
+	KeyID       *uint64        `json:"keyId,omitempty"`
+	Instruction *common.Hash   `json:"instruction,omitempty"`
 }
 
 // Path is the record of the extension in dir, under root, on the chain named name.

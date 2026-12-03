@@ -43,6 +43,9 @@ const (
 	statusProduction  = 2
 )
 
+// machineStatuses names MachineManager's machine statuses, by number.
+var machineStatuses = []string{"none", "initialized", "production", "suspended", "paused", "banned"}
+
 type runOpts struct {
 	indexerDB, url              string
 	port                        int
@@ -349,14 +352,19 @@ func alive(ctx context.Context, st stack.Stack) error {
 	return fmt.Errorf("stopped: %s", strings.Join(names, ", "))
 }
 
-// poll calls f every interval until it reports done, fails, or the deadline passes.
+// poll calls f every interval until it reports done, fails, the stack stops, or the deadline passes.
 func poll(ctx context.Context, st stack.Stack, deadline time.Time, interval time.Duration, f func() (bool, error)) error {
+	return pollUntil(ctx, func() error { return alive(ctx, st) }, deadline, interval, f)
+}
+
+// pollUntil is poll with check in place of the stack's: it stops polling once check fails.
+func pollUntil(ctx context.Context, check func() error, deadline time.Time, interval time.Duration, f func() (bool, error)) error {
 	for {
 		done, err := f()
 		if done || err != nil {
 			return err
 		}
-		if err := alive(ctx, st); err != nil {
+		if err := check(); err != nil {
 			return err
 		}
 		if time.Now().After(deadline) {

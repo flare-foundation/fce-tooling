@@ -800,6 +800,9 @@ func (s *session) status(ctx context.Context) error {
 	for i, tee := range m.TeeIds {
 		fmt.Printf("      %s %s\n", tee, m.Urls[i])
 	}
+	if err := s.wallets(ctx); err != nil {
+		return err
+	}
 	if !t.ok() {
 		return errors.New("the record and the chain differ")
 	}

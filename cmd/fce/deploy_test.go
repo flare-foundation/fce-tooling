@@ -252,6 +252,103 @@ func TestFork(t *testing.T) {
 	log = capture(t, func() { code = run(ctx, []string{"status", "-rpc", rpc, ext}) })
 	assert.Equal(t, 1, code, log)
 	assert.Contains(t, log, "on chain on [GCP_AMD_SEV]")
+
+	forkWallet(t, rpc, ks, pw, filepath.Join(root, "examples", "wallets"))
+}
+
+// forkWallet runs fce wallet's steps up to the key, which needs a machine in production, which a fork can't have.
+func forkWallet(t *testing.T, rpc, ks, pw, ext string) {
+	t.Helper()
+	ctx := t.Context()
+	fce := func(args ...string) (int, string) {
+		var code int
+		log := capture(t, func() { code = run(ctx, args) })
+		return code, log
+	}
+	wallet := func(sub string, more ...string) []string {
+		args := []string{"wallet"}
+		if sub != "" {
+			args = append(args, sub)
+		}
+		args = append(args, "-rpc", rpc, "-keystore", ks, "-password-file", pw)
+		return append(append(args, more...), ext)
+	}
+
+	// no machine: nothing is sent
+	code, log := fce(wallet("")...)
+	require.Equal(t, 1, code, log)
+	assert.Contains(t, log, "fce run -detach first")
+
+	code, log = fce(wallet("create")...)
+	require.Equal(t, 0, code, log)
+	assert.Contains(t, log, "takes keys now")
+
+	s, err := openSession(ctx, chainFlags{rpc: rpc, keystore: ks, passwordFile: pw}, []string{ext}, true)
+	require.NoError(t, err)
+	defer s.close()
+	ws, err := s.walletContracts()
+	require.NoError(t, err)
+	p := s.rec.WalletProject
+	require.NotNil(t, p)
+	require.NotNil(t, p.ID)
+	require.NotNil(t, p.Wallet)
+	assert.Nil(t, p.CreateWalletTx, "cleared once the wallet is recorded")
+	walletID := *p.Wallet
+	call := s.call(ctx)
+	status, err := ws.wm.GetWalletStatus(call, walletID)
+	require.NoError(t, err)
+	assert.Equal(t, uint8(walletInitialized), status)
+	admins, err := ws.wm.GetWalletAdminsAndThreshold(call, walletID)
+	require.NoError(t, err)
+	assert.Equal(t, []common.Address{s.w.Address}, admins.Admins)
+	keys, err := ws.wkm.GetWalletKeysInfo(call, walletID)
+	require.NoError(t, err)
+	assert.Zero(t, keys.MultisigThreshold, "enable sets it")
+	assert.Empty(t, keys.KeyIds)
+
+	// run again: the same wallet, nothing sent
+	before, err := os.ReadFile(s.path)
+	require.NoError(t, err)
+	code, log = fce(wallet("create")...)
+	require.Equal(t, 0, code, log)
+	assert.Contains(t, log, walletID.Hex()+" (being set up)")
+	after, err := os.ReadFile(s.path)
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after))
+
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no machine", wallet("add-key"), "fce run -detach first"},
+		{"not a machine", wallet("add-key", "-tee", "0x000000000000000000000000000000000000dEaD"), "reading TEE 0x000000000000000000000000000000000000dEaD"},
+		{"a bad id", wallet("add-key", "-wallet", "0x12"), "-wallet \"0x12\""},
+		{"another project's wallet", wallet("enable", "-wallet", common.Hash{1}.Hex()), "isn't in the extension's wallet project"},
+		{"no keys", wallet("enable"), "0 confirmed keys, fewer than the threshold 1"},
+		{"a zero threshold", wallet("enable", "-threshold", "0"), "-threshold: at least 1"},
+	} {
+		code, log := fce(c.args...)
+		assert.Equal(t, 1, code, c.name+": "+log)
+		assert.Contains(t, log, c.want, c.name)
+	}
+	// a machine in production, of another extension
+	others, err := ws.mm.GetAllActiveTeeMachines(call, big.NewInt(0), big.NewInt(1))
+	require.NoError(t, err)
+	if len(others.TeeIds) > 0 {
+		code, log := fce(wallet("add-key", "-tee", others.TeeIds[0].Hex())...)
+		assert.Equal(t, 1, code, log)
+		assert.Contains(t, log, "TEE "+others.TeeIds[0].Hex()+" is a machine of extension ")
+	}
+	after, err = os.ReadFile(s.path)
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after), "failed commands change no record")
+
+	code, log = fce("status", "-rpc", rpc, ext)
+	require.Equal(t, 0, code, log)
+	assert.Contains(t, log, "wallet project "+p.ID.Hex())
+	assert.Contains(t, log, "wallet "+walletID.Hex()+": initialized, taking keys, threshold 0 of 0 keys")
+	assert.Contains(t, log, "being set up: wallet "+walletID.Hex())
 }
 
 // scaffoldDir is the scaffold checkout TestFork and TestLive copy, FCE_SCAFFOLD;

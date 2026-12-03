@@ -15,8 +15,8 @@
 `fce`, the CLI for Flare Confidential Compute extensions built from the [extension scaffold](https://github.com/flare-foundation/fce-go-scaffold).
 
 > **Work in progress.**
-> So far it checks and builds extensions: conformance, the image, its reproducibility and the image checks; it encrypts secrets to a TEE; it deploys and registers extensions on a chain; and it runs a test machine of an extension and sends it instructions and direct actions.
-> Setting up wallets comes later.
+> So far it checks and builds extensions: conformance, the image, its reproducibility and the image checks; it encrypts secrets to a TEE; it deploys and registers extensions on a chain; it runs a test machine of an extension and sends it instructions and direct actions; and it sets up wallets whose keys that machine, or another of the extension's, holds.
+> Restoring a wallet key on another machine comes later.
 
 ## Install
 
@@ -50,6 +50,10 @@ fce run (-chain name | -rpc url) (-account name | -keystore file) [-password-fil
 fce stop (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] dir
 fce send (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-value wei] [-timeout duration] dir (signature [args...] | calldata)
 fce direct (-chain name | -rpc url) [-timeout duration] dir opType opCommand [message]
+fce wallet (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-tee address] [-proxy url] [-timeout duration] dir
+fce wallet create (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] dir
+fce wallet add-key (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-tee address] [-proxy url] [-timeout duration] dir
+fce wallet enable (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-threshold n] dir
 fce version
 ```
 
@@ -82,6 +86,7 @@ The fork's `fce-version` file names the `fce` versions it works with, as a versi
   Then it waits for the result of each instruction the call sent, at each machine it went to, checks the TEE's and the proxy's signatures, and prints it; a call that sends none, such as submitting a result, ends once mined.
   Each step shows the time since the transaction was sent, and `fce direct`'s since the action was posted; it asks the proxy for results every 250 ms, and the RPC for the transaction's receipt every second.
 - `fce direct` posts a direct action to the machine `fce run` started, the op type and command as names, such as `MY_EXTENSION MY_DIRECT_COMMAND`, and the message as hex; then it waits for the result as `fce send` does.
+- `fce wallet` sets up wallets of EVM keys that machines of the extension generate and hold, fce run's or others in production; [Wallets](#wallets) describes it.
 
 ## Deploying
 
@@ -93,7 +98,7 @@ Import it once with `cast wallet import <name> --interactive`, then pass `-accou
 fce asks for the password, or reads it from `-password-file`, and hands forge the same keystore; the key itself never goes in an argument or the environment.
 The deployer owns the contracts and the extension.
 
-fce keeps what it did in the extension's deployment record, `<dir>/deployments/<chain>.json`: the chain, FlareTeeManager, the contracts, the extension id, the versions it allowed, each with the commit its image was built from, and the governance.
+fce keeps what it did in the extension's deployment record, `<dir>/deployments/<chain>.json`: the chain, FlareTeeManager, the contracts, the extension id, the versions it allowed, each with the commit its image was built from, the governance, and the wallet project with what `fce wallet` hasn't finished.
 Commit it: it publishes the extension's addresses with its code, and the next commands read it.
 On anvil the record is `anvil-<chain>.json`, which the scaffold's `.gitignore` leaves out.
 
@@ -259,6 +264,36 @@ fce has no command that registers a machine it didn't start, so taking this one 
 
 `fce send` works with such a machine, since it finds machines on chain; `fce direct` and `fce stop` know only the machines `fce run` started.
 Post direct actions to `http://127.0.0.1:6662/direct` instead, with the API key in an `X-Api-Key` header and the body the scaffold's template README shows.
+
+## Wallets
+
+`fce wallet` sets up wallets whose keys machines of the extension generate and hold, so the extension can sign or decrypt with a wallet key, as the scaffold's `wallets` example does.
+Each key is an `EVM` key signing with `keccak256-secp256k1-ecdsa`; the account that signs is each wallet's only admin, with no cosigners.
+
+```
+fce wallet create -chain coston2 -account <name> ./examples/wallets
+fce wallet add-key -chain coston2 -account <name> [-tee <address>] ./examples/wallets
+fce wallet enable -chain coston2 -account <name> [-threshold n] ./examples/wallets
+```
+
+1. `create` lets the account own the extension's wallet projects and the extension use `EVM` keys, two calls only the extension's owner may make; creates the extension's wallet project, once; then a wallet in it, sets the account as its admin, confirms it and closes its initialization.
+2. `add-key` has a machine generate a key, paying the `F_WALLET` `KEY_GENERATE` fee, waits for the machine's result, checks the TEE's signature over the key's proof, and confirms the key with it.
+   The machine is the one `fce run -detach` started, or any machine of the extension in production that `-tee` names, run by hand or by another operator; fce reads its proxy's URL from the chain, and `-proxy` overrides it.
+   Run it once per key, each on its own machine.
+3. `enable` sets the multisig threshold, 1 unless `-threshold` says otherwise, and enables the wallet, which then takes no more keys.
+
+`add-key` and `enable` work on the wallet `create` is setting up, or the one `-wallet` names.
+`fce wallet` alone runs all three for one key, on fce run's machine or `-tee`'s.
+Each step is skipped when done, so run a command again after a failure.
+
+The chain keeps the wallets, their keys and the machines holding each key, and `fce status` shows them, each holder with its machine's status.
+The deployment record keeps the wallet project and only what fce sent and hasn't finished: the wallet being set up and the keys asked for, so a rerun resumes them.
+
+A key lives only in the memory of the machines holding it, and an enabled wallet takes no more keys: once every holder is gone, the key is lost, and a contract that names the wallet for good needs a new deployment.
+A wallet on fce run's machine lasts as long as that machine.
+Restoring a key on another machine, from a backup, comes later.
+
+A test machine, such as fce run's, has no TEE, and its operator can read its memory, the wallet key included: use a wallet with a key on one for tests only, never for funds or secrets of value.
 
 ## Production
 
