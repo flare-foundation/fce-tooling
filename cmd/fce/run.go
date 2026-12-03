@@ -47,7 +47,7 @@ const (
 var machineStatuses = []string{"none", "initialized", "production", "suspended", "paused", "banned"}
 
 type runOpts struct {
-	indexerDB, url              string
+	indexerDB, url, name        string
 	port                        int
 	detach, relax, hostPlatform bool
 }
@@ -61,12 +61,55 @@ func runCmd(ctx context.Context, args []string) int {
 		fs.BoolVar(&o.detach, "detach", false, "return once the machine is in production; fce stop stops it")
 		fs.BoolVar(&o.hostPlatform, "host-platform", false, "leave the containers' platform to Docker, the host's or DOCKER_DEFAULT_PLATFORM's, instead of "+stack.Platform+"; fcc-proxy has no other build yet")
 		fs.BoolVar(&o.relax, relaxFlag, false, relaxUsage)
+		fs.StringVar(&o.name, "name", "", "a name for the machine, to run more than one of the extension at once; other commands pick it with -name")
 	}
-	return sessionCmd(ctx, "run", args, true, extra, func(s *session) error { return s.run(ctx, o) })
+	return sessionCmd(ctx, "run", args, true, extra, func(s *session) error {
+		if o.name != "" {
+			if err := stack.CheckName(o.name); err != nil {
+				return err
+			}
+		}
+		s.name = o.name
+		return s.run(ctx, o)
+	})
+}
+
+// nameFlag adds -name, picking one of the machines fce runs for the extension.
+func nameFlag(fs *flag.FlagSet, p *string) {
+	fs.StringVar(p, "name", "", "the machine fce run -name started, or "+stack.Default+" for the one run without; the only one running if unset")
+}
+
+// setName sets the machine the session's commands use, once checked.
+func (s *session) setName(name string) error {
+	switch name {
+	case "":
+	case stack.Default:
+		s.pinned = true
+		return nil
+	default:
+		if err := stack.CheckName(name); err != nil {
+			return err
+		}
+	}
+	s.name = name
+	return nil
+}
+
+// nameArg is -name as a command line takes it, for hints; empty for the default machine.
+func (s *session) nameArg() string {
+	if s.name == "" {
+		return ""
+	}
+	return " -name " + s.name
 }
 
 func stopCmd(ctx context.Context, args []string) int {
-	return sessionCmd(ctx, "stop", args, true, nil, func(s *session) error {
+	var name string
+	extra := func(fs *flag.FlagSet) { nameFlag(fs, &name) }
+	return sessionCmd(ctx, "stop", args, true, extra, func(s *session) error {
+		if err := s.setName(name); err != nil {
+			return err
+		}
 		st, state, err := s.stack()
 		if err != nil {
 			return err
@@ -81,15 +124,52 @@ func stopCmd(ctx context.Context, args []string) int {
 	})
 }
 
-// stack is the extension's stack on the session's chain, with its state if it has one.
+// stack is the stack of the session's machine on its chain, with its state if
+// it has one: the one -name names, else the only one running, else the default one.
 func (s *session) stack() (stack.Stack, *stack.State, error) {
+	if s.name != "" || s.pinned {
+		return s.namedStack()
+	}
+	rs, err := s.running()
+	if err != nil {
+		return stack.Stack{}, nil, err
+	}
+	switch len(rs) {
+	case 0:
+		return s.namedStack()
+	case 1:
+		s.name = rs[0].State.Name
+		return rs[0].Stack, rs[0].State, nil
+	}
+	names := make([]string, 0, len(rs))
+	for _, r := range rs {
+		n := r.State.Name
+		if n == "" {
+			n = stack.Default
+		}
+		names = append(names, n)
+	}
+	return stack.Stack{}, nil, fmt.Errorf("%d machines of %s run on %s: pick one with -name: %s", len(rs), s.ext.Dir, s.c.Name, strings.Join(names, ", "))
+}
+
+// namedStack is the stack of the machine -name names, or the default one, with its state if it has one.
+func (s *session) namedStack() (stack.Stack, *stack.State, error) {
 	base, err := stack.Base()
 	if err != nil {
 		return stack.Stack{}, nil, err
 	}
-	st := stack.For(base, s.c.Name, s.ext.Root, s.ext.Dir)
+	st := stack.For(base, s.c.Name, s.ext.Root, s.ext.Dir, s.name)
 	state, err := st.LoadState()
 	return st, state, err
+}
+
+// running is the stacks of the extension's machines fce runs on the session's chain.
+func (s *session) running() ([]stack.Running, error) {
+	base, err := stack.Base()
+	if err != nil {
+		return nil, err
+	}
+	return stack.Find(base, s.c.Name, s.ext.Root, s.ext.Dir)
 }
 
 // run starts a test machine for the extension and takes it to production:
@@ -116,7 +196,7 @@ func (s *session) run(ctx context.Context, o runOpts) (err error) {
 			return err
 		}
 	}
-	st, state, err := s.stack()
+	st, state, err := s.namedStack()
 	if err != nil {
 		return err
 	}
@@ -124,7 +204,7 @@ func (s *session) run(ctx context.Context, o runOpts) (err error) {
 		st.Platform = ""
 	}
 	if state != nil || st.Exists() {
-		return fmt.Errorf("%s has a run on %s already, or one that wasn't stopped (%s): fce stop first", s.ext.Dir, s.c.Name, st.Dir)
+		return fmt.Errorf("%s has a run on %s already, or one that wasn't stopped (%s): fce stop%s first, or fce run -name for another machine", s.ext.Dir, s.c.Name, st.Dir, s.nameArg())
 	}
 	g, err := s.preflight(ctx, id, o.relax)
 	if err != nil {
@@ -133,6 +213,7 @@ func (s *session) run(ctx context.Context, o runOpts) (err error) {
 	cfg := stack.Config{
 		Image: "fce/" + s.ext.Dir, ChainID: s.c.ID.Uint64(), ExtensionID: id, Owner: s.w.Address,
 		Signers: g.Signers, Threshold: g.SignersThreshold, DB: db, RPC: s.c.RPC, Port: o.port, Tunnel: o.url == "",
+		Manager: s.c.Manager,
 	}
 	for name, a := range map[string]*common.Address{"FlareSystemsManager": &cfg.FlareSystemsManager, "Relay": &cfg.Relay, "VoterRegistry": &cfg.VoterRegistry} {
 		if *a, err = s.c.Lookup(ctx, name); err != nil {
@@ -155,7 +236,10 @@ func (s *session) run(ctx context.Context, o runOpts) (err error) {
 		_ = st.Remove()
 		return err
 	}
-	state = &stack.State{ChainID: s.c.ID.Uint64(), ExtensionID: id.Uint64(), Owner: s.w.Address}
+	state = &stack.State{
+		Chain: s.c.Name, Root: s.ext.Root, Dir: s.ext.Dir, Name: s.name,
+		ChainID: s.c.ID.Uint64(), ExtensionID: id.Uint64(), Owner: s.w.Address,
+	}
 	if err := st.SaveState(state); err != nil {
 		_ = st.Remove()
 		return err
@@ -242,10 +326,20 @@ func (s *session) preflight(ctx context.Context, id *big.Int, relax bool) (*gove
 	if err != nil {
 		return nil, fmt.Errorf("reading the machines: %w", err)
 	}
+	rs, err := s.running()
+	if err != nil {
+		return nil, err
+	}
+	var others []common.Address
+	for _, t := range active.TeeIds {
+		if !slices.ContainsFunc(rs, func(r stack.Running) bool { return r.State.TeeID != nil && *r.State.TeeID == t }) {
+			others = append(others, t)
+		}
+	}
 	var advice error
-	if len(active.TeeIds) > 0 {
-		advice = fmt.Errorf("%s in production: sends can be routed to it, and a machine no longer running never answers; its owner pauses it with MachineManager.pause",
-			joinAddresses(active.TeeIds))
+	if len(others) > 0 {
+		advice = fmt.Errorf("%s in production, not run by fce here: sends can be routed to it, and a machine no longer running never answers; its owner pauses it with MachineManager.pause",
+			joinAddresses(others))
 	}
 	if t := printChecks([]check{{name: "no other machine of the extension is in production", advice: advice}}, relaxed(relax, s.ext)); !t.ok() {
 		return nil, errPrinted
@@ -322,7 +416,7 @@ func (s *session) startMachine(ctx context.Context, st stack.Stack, state *stack
 	}
 	fmt.Printf("machine %s of extension %s is in production at %s\n", teeID, id, u)
 	if o.detach {
-		fmt.Printf("fce stop %s pauses it and removes the stack\n", s.ext.Dir)
+		fmt.Printf("fce stop%s %s pauses it and removes the stack\n", s.nameArg(), s.ext.Dir)
 		return nil
 	}
 	fmt.Println("logs follow; Ctrl-C pauses the machine and removes the stack")
@@ -835,7 +929,7 @@ func (s *session) stop(ctx context.Context, st stack.Stack, state *stack.State) 
 		return err
 	}
 	if perr != nil {
-		return fmt.Errorf("%w\nthe stack is down; fce stop %s tries pausing again", perr, s.ext.Dir)
+		return fmt.Errorf("%w\nthe stack is down; fce stop%s %s tries pausing again", perr, s.nameArg(), s.ext.Dir)
 	}
 	if err := st.Remove(); err != nil {
 		return err

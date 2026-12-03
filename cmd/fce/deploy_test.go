@@ -327,6 +327,15 @@ func forkWallet(t *testing.T, rpc, ks, pw, ext string) {
 		{"another project's wallet", wallet("enable", "-wallet", common.Hash{1}.Hex()), "isn't in the extension's wallet project"},
 		{"no keys", wallet("enable"), "0 confirmed keys, fewer than the threshold 1"},
 		{"a zero threshold", wallet("enable", "-threshold", "0"), "-threshold: at least 1"},
+		{"-tee and -name", wallet("add-key", "-tee", "0x000000000000000000000000000000000000dEaD", "-name", "b"), "-tee and -name both name the machine"},
+		{"no machine of that name", wallet("add-key", "-name", "b"), "fce run -detach first"},
+		{"a reserved name", wallet("add-key", "-name", "B"), "machine name \"B\""},
+		{"restore without machines", wallet("restore"), "-from and -to"},
+		{"restore a bad key", wallet("restore", "-from", "b", "-to", "c", "-key", "x"), "-key \"x\""},
+		{"restore from no machine of that name", wallet("restore", "-from", "b", "-to", "default"), "-from b: no machine of"},
+		{"restore from a bad name", wallet("restore", "-from", "B_x", "-to", "c"), "-from: an address, or machine name"},
+		{"restore from no machine", wallet("restore", "-from", "0x000000000000000000000000000000000000dEaD", "-to", "c"), "reading TEE 0x000000000000000000000000000000000000dEaD"},
+		{"stop no machine of that name", []string{"stop", "-rpc", rpc, "-keystore", ks, "-password-file", pw, "-name", "b", ext}, "no run of"},
 	} {
 		code, log := fce(c.args...)
 		assert.Equal(t, 1, code, c.name+": "+log)
@@ -349,6 +358,7 @@ func forkWallet(t *testing.T, rpc, ks, pw, ext string) {
 	assert.Contains(t, log, "wallet project "+p.ID.Hex())
 	assert.Contains(t, log, "wallet "+walletID.Hex()+": initialized, taking keys, threshold 0 of 0 keys")
 	assert.Contains(t, log, "being set up: wallet "+walletID.Hex())
+	assert.Contains(t, log, "machine paths: no list signed")
 }
 
 // scaffoldDir is the scaffold checkout TestFork and TestLive copy, FCE_SCAFFOLD;

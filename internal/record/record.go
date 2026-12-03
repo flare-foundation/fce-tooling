@@ -33,6 +33,15 @@ type Record struct {
 	Governance  *Governance  `json:"governance,omitempty"`
 	// WalletProject is the extension's wallet project, by fce wallet.
 	WalletProject *WalletProject `json:"walletProject,omitempty"`
+	// MachinePaths is the machine path list fce wallet restore is making, until it is signed.
+	MachinePaths *PendingPaths `json:"machinePaths,omitempty"`
+}
+
+// PendingPaths is a machine path list being made: createNewMachinePathList's transaction,
+// recorded before it is mined, then the list's nonce its receipt names.
+type PendingPaths struct {
+	CreateTx *common.Hash `json:"createTx,omitempty"`
+	Nonce    *uint64      `json:"nonce,omitempty"`
 }
 
 // Version is a code hash the extension allows, by ExtensionManager.addTeeVersion.
@@ -68,6 +77,22 @@ type WalletProject struct {
 	Wallet *common.Hash `json:"wallet,omitempty"`
 	// Keys are the keys asked for and not yet confirmed.
 	Keys []PendingKey `json:"keys,omitempty"`
+	// Restores are the keys being copied to another TEE and not yet confirmed there.
+	Restores []PendingRestore `json:"restores,omitempty"`
+}
+
+// PendingRestore is a key being copied from one TEE to another: directBackup's transaction
+// and the KEY_DIRECT_BACKUP instruction its receipt names, then directRestore's and its
+// KEY_DIRECT_RESTORE instruction.
+type PendingRestore struct {
+	Wallet             common.Hash    `json:"wallet"`
+	KeyID              uint64         `json:"keyId"`
+	From               common.Address `json:"from"`
+	To                 common.Address `json:"to"`
+	BackupTx           *common.Hash   `json:"backupTx,omitempty"`
+	BackupInstruction  *common.Hash   `json:"backupInstruction,omitempty"`
+	RestoreTx          *common.Hash   `json:"restoreTx,omitempty"`
+	RestoreInstruction *common.Hash   `json:"restoreInstruction,omitempty"`
 }
 
 // PendingKey is a key a TEE was asked to generate: addKey's transaction, recorded before it is

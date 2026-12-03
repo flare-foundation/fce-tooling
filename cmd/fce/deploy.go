@@ -56,6 +56,9 @@ type session struct {
 	path string // the record's
 	rec  *record.Record
 	w    *chain.Wallet // nil for read-only commands
+	name string        // the machine -name picks; empty for the default one
+	// pinned is set by -name default: the default machine, not the only one running
+	pinned bool
 }
 
 func openSession(ctx context.Context, f chainFlags, dirs []string, signs bool) (*session, error) {
@@ -799,6 +802,9 @@ func (s *session) status(ctx context.Context) error {
 	fmt.Printf("machines in production: %d\n", len(m.TeeIds))
 	for i, tee := range m.TeeIds {
 		fmt.Printf("      %s %s\n", tee, m.Urls[i])
+	}
+	if err := s.machinePaths(ctx, id); err != nil {
+		return err
 	}
 	if err := s.wallets(ctx); err != nil {
 		return err

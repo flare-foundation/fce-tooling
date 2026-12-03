@@ -6,6 +6,9 @@
 
 - `fce`, the CLI for extensions built from the extension scaffold: conformance, the image checks and reproducibility; encrypting secrets to a TEE; deploying and registering extensions; running test machines and sending them instructions and direct actions.
 - `fce wallet`: wallets of EVM keys that machines of the extension generate and hold, fce run's or any in production `-tee` names: `create`, `add-key` once per key, and `enable`, or all three for one key; `fce status` shows the wallets, their keys and each key's holders.
+- `fce wallet restore`: copies a wallet's keys from one machine of the extension in production to another, with `directBackup` and `directRestore`, making and signing the machine path list that allows it if needed; `fce status` shows the active list.
+- `fce run -name` runs another machine of the same extension beside the first; `fce stop`, `fce direct` and `fce wallet` pick one with `-name`.
+- `fce run` has fcc-proxy forward the machine path lists the governance signs, looking every 30 seconds.
 
 ### Changed
 

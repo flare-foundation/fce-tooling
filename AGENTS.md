@@ -21,8 +21,8 @@ Extensions are built from the extension scaffold, a separate repo.
 - `internal/chain`: connects to a Flare network: its RPC, Flare's contract registry and the FlareTeeManager it names, and transactions signed with a key from a Foundry keystore.
 - `internal/forge`: runs an extension's forge scripts against a chain.
 - `internal/record`: an extension's deployment record, what fce deployed and registered on one chain.
-- `internal/machine`: fcc-proxy's external API as fce uses it: a machine's info, results and their signatures, direct actions, and what registering a machine, proving it available and confirming a wallet key take.
-- `internal/stack`: a test machine's stack: its run directory, fcc-proxy's config, the Compose file, and the run's state.
+- `internal/machine`: fcc-proxy's external API as fce uses it: a machine's info, results and their signatures, direct actions, and what registering a machine, proving it available, confirming a wallet key and restoring one take.
+- `internal/stack`: a test machine's stack: its run directory, one per extension and machine name, fcc-proxy's config, the Compose file, and the run's state.
 - `launcher/`: a copy of the scaffold's launcher, its own module `github.com/flare-foundation/fce-launcher` as the scaffold's is, standard library only; a test fails when the two differ.
   Images build the scaffold's copy.
 
@@ -35,7 +35,7 @@ Conformance follows each rule's kind in the scaffold's `docs/extension-contract.
 make lint         # golangci-lint (pinned in the Makefile), and every module's go.mod must be tidy
 make test         # go test, every module, with cgo off, then on with the race detector
 make install      # go install ./cmd/fce
-make test-fork    # the on-chain commands on an anvil fork of Coston2 (wallet up to its keys), and the launcher mirror; needs FCE_SCAFFOLD, anvil, forge, Docker and the network
+make test-fork    # the on-chain commands on an anvil fork of Coston2 (wallet up to its keys, restore's refusals), and the launcher mirror; needs FCE_SCAFFOLD, anvil, forge, Docker and the network
 make test-live    # run, send, direct and stop on Coston2; needs FCE_SCAFFOLD; sends real transactions
 ```
 

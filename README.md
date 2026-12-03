@@ -19,7 +19,7 @@ In production, a Safe or a contract holds the extension's roles and makes their 
 
 > **Work in progress.**
 > So far it checks and builds extensions: conformance, the image, its reproducibility and the image checks; it encrypts secrets to a TEE; it deploys and registers extensions on a chain; it runs a test machine of an extension and sends it instructions and direct actions; and it sets up wallets whose keys that machine, or another of the extension's, holds.
-> Restoring a wallet key on another machine comes later.
+> It also copies a wallet key from one machine to another, directly; restoring one from the data providers' backup comes later.
 
 ## Install
 
@@ -49,14 +49,15 @@ fce add-version (-chain name | -rpc url) (-account name | -keystore file) [-pass
 fce governance (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] -signers addresses -threshold n dir
 fce disable-version (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] (-hash codehash | -test) [-platform names] dir
 fce status (-chain name | -rpc url) dir
-fce run (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-indexer-db file] [-url url] [-port n] [-detach] [-host-platform] [-i-know-what-im-doing] dir
-fce stop (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] dir
+fce run (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-indexer-db file] [-url url] [-port n] [-name name] [-detach] [-host-platform] [-i-know-what-im-doing] dir
+fce stop (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-name name] dir
 fce send (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-value wei] [-timeout duration] dir (signature [args...] | calldata)
-fce direct (-chain name | -rpc url) [-timeout duration] dir opType opCommand [message]
-fce wallet (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-tee address] [-proxy url] [-timeout duration] dir
+fce direct (-chain name | -rpc url) [-name name] [-timeout duration] dir opType opCommand [message]
+fce wallet (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-tee address | -name name] [-proxy url] [-timeout duration] dir
 fce wallet create (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] dir
-fce wallet add-key (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-tee address] [-proxy url] [-timeout duration] dir
+fce wallet add-key (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-tee address | -name name] [-proxy url] [-timeout duration] dir
 fce wallet enable (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-threshold n] dir
+fce wallet restore (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] -from tee -to tee [-wallet id] [-key n] [-timeout duration] dir
 fce version
 ```
 
@@ -88,8 +89,8 @@ The fork's `fce-version` file names the `fce` versions it works with, as a versi
   It finds the fee by simulating the call, raising the value until `ExtensionBase`'s `InsufficientFee` no longer reverts it; `-value` sets it instead.
   Then it waits for the result of each instruction the call sent, at each machine it went to, checks the TEE's and the proxy's signatures, and prints it; a call that sends none, such as submitting a result, ends once mined.
   Each step shows the time since the transaction was sent, and `fce direct`'s since the action was posted; it asks the proxy for results every 250 ms, and the RPC for the transaction's receipt every second.
-- `fce direct` posts a direct action to the machine `fce run` started, the op type and command as names, such as `MY_EXTENSION MY_DIRECT_COMMAND`, and the message as hex; then it waits for the result as `fce send` does.
-- `fce wallet` sets up wallets of EVM keys that machines of the extension generate and hold, fce run's or others in production; [Wallets](#wallets) describes it.
+- `fce direct` posts a direct action to the machine `fce run` started, or the one `-name` picks, the op type and command as names, such as `MY_EXTENSION MY_DIRECT_COMMAND`, and the message as hex; then it waits for the result as `fce send` does.
+- `fce wallet` sets up wallets of EVM keys that machines of the extension generate and hold, fce run's or others in production, and copies keys between machines; [Wallets](#wallets) describes it.
 
 ## Deploying
 
@@ -142,7 +143,20 @@ Each fcc-node start makes a new key, so each run registers a new machine.
 
 A machine stays in production after it stops running, and sends keep being routed to it, so stopping pauses it on chain before removing the stack.
 If pausing fails, fce keeps the run's directory, and `fce stop` tries again; `fce run` refuses to start until then.
-It also refuses while another machine of the extension is in production; that is a recommendation.
+It also refuses while another machine of the extension is in production, one fce doesn't run here; that is a recommendation.
+
+`-name` runs another machine of the same extension beside the first, in its own stack and directory, such as to copy a wallet key to it before the first stops:
+
+```
+fce run -chain coston2 -account <name> -detach ./examples/capsule
+fce run -chain coston2 -account <name> -detach -name b ./examples/capsule
+fce stop -chain coston2 -account <name> -name b ./examples/capsule
+```
+
+`fce stop`, `fce direct` and `fce wallet` pick a machine with `-name`, `default` for the one run without; with one running, they take it.
+`fce send` needs none: it waits at every machine its instruction went to.
+
+fcc-proxy also forwards the machine path lists the governance signs, which allow copying wallet keys between the extension's machines; fce has it look for a new one every 30 seconds, instead of fcc-proxy's 10 minutes.
 
 ### By hand
 
@@ -168,11 +182,12 @@ In an empty directory, make fcc-proxy's key and the API key its `/direct` takes,
 
 The key's address, which `cast wallet address` derives, is the proxy id the machine registers with.
 
-Then `proxy.toml`, with the chain's id and the three addresses; keep it private too if the RPC's URL carries a key:
+Then `proxy.toml`, with the chain's id, the three addresses, FlareTeeManager's and the governance's signers and threshold as on chain; keep it private too if the RPC's URL carries a key:
 
 ```toml
 chain_id = 114
 redis_port = "redis:6379"
+machine_path_list_fetch_interval = "30s"
 
 [chain]
 source = "rpc"
@@ -186,6 +201,11 @@ format = "console"
 flare_systems_manager = "0x…"
 relay = "0x…"
 voter_registry = "0x…"
+machine_path_manager = "0x…" # FlareTeeManager
+
+[governance]
+signers = ["0x…"]
+threshold = 1
 
 [ports]
 internal = "6661"
@@ -293,8 +313,29 @@ The chain keeps the wallets, their keys and the machines holding each key, and `
 The deployment record keeps the wallet project and only what fce sent and hasn't finished: the wallet being set up and the keys asked for, so a rerun resumes them.
 
 A key lives only in the memory of the machines holding it, and an enabled wallet takes no more keys: once every holder is gone, the key is lost, and a contract that names the wallet for good needs a new deployment.
-A wallet on fce run's machine lasts as long as that machine.
-Restoring a key on another machine, from a backup, comes later.
+A wallet on fce run's machine lasts as long as that machine, unless its keys are copied to another first.
+
+### Copying keys
+
+`fce wallet restore` copies a wallet's keys from one machine of the extension in production to another, which then holds them too:
+
+```
+fce wallet restore -chain coston2 -account <name> -from default -to b ./examples/capsule
+```
+
+`-from` and `-to` each take a TEE's address or the `-name` of a machine fce runs, `default` for the one run without.
+It copies every key of the wallet `-from` holds and `-to` doesn't, or the one `-key` names; the wallet is the project's only one, or the one `-wallet` names.
+
+1. The machine path list: the extension's active list must allow `-from` → `-to`.
+   If it doesn't, fce makes a new one of the active list's paths and that pair, finalizes it, and signs it, if the account is one of the governance's signers; with a threshold above 1, the other signers then call `signMachinePathList`, and fce waits for them.
+   Then it waits until both machines' nodes have the list, which their proxies forward from the chain.
+2. `directBackup`, paying the `KEY_DIRECT_BACKUP` fee: the source encrypts the key to the destination's TEE key and signs it; fce checks that signature.
+3. `directRestore`, paying the `KEY_DIRECT_RESTORE` fee: the data providers fetch the backup from the source's proxy and hand it to the destination, which decrypts and keeps the key.
+   The backup must be from the current or the previous reward epoch; an older one is made again.
+4. `confirmKey` with the destination's signed proof, so instructions for the key reach it too.
+
+Each step is kept in the deployment record until done, so a rerun resumes it; `fce status` shows the active list.
+Restoring a key from the data providers' backup, when no machine holds it any more, comes later.
 
 A test machine, such as fce run's, has no TEE, and its operator can read its memory, the wallet key included: use a wallet with a key on one for tests only, never for funds or secrets of value.
 

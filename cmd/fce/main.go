@@ -13,14 +13,15 @@
 //	fce governance (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] -signers addresses -threshold n dir
 //	fce disable-version (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] (-hash codehash | -test) [-platform names] dir
 //	fce status (-chain name | -rpc url) dir
-//	fce run (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-indexer-db file] [-url url] [-port n] [-detach] [-i-know-what-im-doing] dir
-//	fce stop (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] dir
+//	fce run (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-indexer-db file] [-url url] [-port n] [-name name] [-detach] [-i-know-what-im-doing] dir
+//	fce stop (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-name name] dir
 //	fce send (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-value wei] [-timeout duration] dir (signature [args...] | calldata)
-//	fce direct (-chain name | -rpc url) [-timeout duration] dir opType opCommand [message]
-//	fce wallet (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-tee address] [-proxy url] [-timeout duration] dir
+//	fce direct (-chain name | -rpc url) [-name name] [-timeout duration] dir opType opCommand [message]
+//	fce wallet (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-tee address | -name name] [-proxy url] [-timeout duration] dir
 //	fce wallet create (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] dir
-//	fce wallet add-key (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-tee address] [-proxy url] [-timeout duration] dir
+//	fce wallet add-key (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-tee address | -name name] [-proxy url] [-timeout duration] dir
 //	fce wallet enable (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-threshold n] dir
+//	fce wallet restore (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] -from tee -to tee [-wallet id] [-key n] [-timeout duration] dir
 //	fce version
 //
 // Each dir is an extension directory in a scaffold fork, such as ./template.
@@ -55,7 +56,9 @@
 // with fcc-proxy beside it, which reads the chain through the RPC, or from the
 // indexer database -indexer-db names; it registers the machine, takes it to
 // production, and shows its logs until interrupted. Stopping it, on Ctrl-C or
-// with stop after -detach, pauses the machine on chain and removes it. send
+// with stop after -detach, pauses the machine on chain and removes it; -name
+// runs another machine of the extension beside it, which stop, direct and
+// wallet pick with -name. send
 // calls the extension's contract and waits for the result of each instruction
 // the call sent; direct posts a direct action to the running machine and waits
 // for its result. Both check the TEE's and the proxy's signatures.
@@ -66,7 +69,10 @@
 // has a machine in production, fce run's or the one -tee names, generate a key
 // and confirms it with the machine's signed proof, once per key; enable sets
 // the multisig threshold and enables the wallet, which then takes no more keys.
-// Without a subcommand, wallet runs all three for one key. Each step is skipped
+// Without a subcommand, wallet runs all three for one key. restore copies a
+// wallet's keys from one machine in production to another: a governance-signed
+// machine path list that lets it, the source's backup for the destination, the
+// destination's restore, and its signed proof confirmed. Each step is skipped
 // when done, so a rerun finishes what is left. The chain keeps the wallets, keys
 // and holders; the deployment record only what wallet sent and hasn't finished.
 package main
@@ -97,14 +103,15 @@ const usage = `usage:
   fce governance (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] -signers addresses -threshold n dir
   fce disable-version (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] (-hash codehash | -test) [-platform names] dir
   fce status (-chain name | -rpc url) dir
-  fce run (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-indexer-db file] [-url url] [-port n] [-detach] [-i-know-what-im-doing] dir
-  fce stop (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] dir
+  fce run (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-indexer-db file] [-url url] [-port n] [-name name] [-detach] [-i-know-what-im-doing] dir
+  fce stop (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-name name] dir
   fce send (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-value wei] [-timeout duration] dir (signature [args...] | calldata)
-  fce direct (-chain name | -rpc url) [-timeout duration] dir opType opCommand [message]
-  fce wallet (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-tee address] [-proxy url] [-timeout duration] dir
+  fce direct (-chain name | -rpc url) [-name name] [-timeout duration] dir opType opCommand [message]
+  fce wallet (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-tee address | -name name] [-proxy url] [-timeout duration] dir
   fce wallet create (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] dir
-  fce wallet add-key (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-tee address] [-proxy url] [-timeout duration] dir
+  fce wallet add-key (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-tee address | -name name] [-proxy url] [-timeout duration] dir
   fce wallet enable (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-threshold n] dir
+  fce wallet restore (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] -from tee -to tee [-wallet id] [-key n] [-timeout duration] dir
   fce version`
 
 // relaxFlag is the i-know-what-im-doing mode's flag; fork.RelaxFile turns it on per extension.

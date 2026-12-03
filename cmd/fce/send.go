@@ -44,10 +44,15 @@ func sendCmd(ctx context.Context, args []string) int {
 
 func directCmd(ctx context.Context, args []string) int {
 	var timeout time.Duration
+	var name string
 	extra := func(fs *flag.FlagSet) {
 		fs.DurationVar(&timeout, "timeout", 5*time.Minute, "how long to wait for the result")
+		nameFlag(fs, &name)
 	}
 	return argsCmd(ctx, "direct", args, false, extra, true, func(s *session, rest []string) error {
+		if err := s.setName(name); err != nil {
+			return err
+		}
 		if len(rest) != 2 && len(rest) != 3 {
 			return errors.New("an op type, an op command and, optionally, the message in hex: MY_OP MY_COMMAND 0x1234")
 		}

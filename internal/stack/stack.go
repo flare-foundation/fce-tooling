@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -80,8 +81,8 @@ type Config struct {
 	Owner     common.Address
 	Signers   []common.Address
 	Threshold uint64
-	// The contracts fcc-proxy follows on chain.
-	FlareSystemsManager, Relay, VoterRegistry common.Address
+	// The contracts fcc-proxy follows on chain; Manager is FlareTeeManager, whose machine path lists it forwards.
+	FlareSystemsManager, Relay, VoterRegistry, Manager common.Address
 	// DB is the indexer database fcc-proxy reads; without it, fcc-proxy reads the chain at RPC.
 	DB *DB
 	// RPC is the chain's JSON-RPC URL; it may carry an API key.
@@ -99,12 +100,69 @@ type Stack struct {
 	Platform string
 }
 
-// For is the stack of extension dir in the fork at root on chain, under base.
-func For(base, chain, root, dir string) Stack {
-	sum := sha256.Sum256([]byte(root + "\x00" + dir))
-	key := strings.ToLower(chain + "-" + dir)
-	key = regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(key, "-") + "-" + hex.EncodeToString(sum[:4])
+// For is the stack of machine name, empty for the default one, of extension dir
+// in the fork at root on chain, under base.
+func For(base, chain, root, dir, name string) Stack {
+	id, key := root+"\x00"+dir, chain+"-"+dir
+	if name != "" {
+		// the default machine keeps the key it had before names
+		id, key = id+"\x00"+name, key+"-"+name
+	}
+	sum := sha256.Sum256([]byte(id))
+	key = regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(key), "-") + "-" + hex.EncodeToString(sum[:4])
 	return Stack{Dir: filepath.Join(base, key), Project: "fce-" + key, Platform: Platform}
+}
+
+var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,15}$`)
+
+// Default names the default machine, the one run without a name, where a command needs a name for it.
+const Default = "default"
+
+// CheckName refuses a machine name other than up to 16 lowercase letters, digits and dashes, and Default.
+func CheckName(name string) error {
+	if !validName.MatchString(name) {
+		return fmt.Errorf("machine name %q: want up to 16 lowercase letters, digits and dashes, starting with a letter or digit", name)
+	}
+	if name == Default {
+		return fmt.Errorf("machine name %q names the machine run without -name", name)
+	}
+	return nil
+}
+
+// Running is a stack under base with its state.
+type Running struct {
+	Stack
+	State *State
+}
+
+// Find is the stacks under base of extension dir in the fork at root on chain
+// that have a state, the default machine's first, then by name.
+func Find(base, chain, root, dir string) ([]Running, error) {
+	entries, err := os.ReadDir(base)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []Running
+	def := For(base, chain, root, dir, "")
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		s := Stack{Dir: filepath.Join(base, e.Name()), Project: "fce-" + e.Name(), Platform: Platform}
+		st, err := s.LoadState()
+		if err != nil || st == nil {
+			continue
+		}
+		mine := st.Chain == chain && st.Root == root && st.Dir == dir
+		if s.Dir == def.Dir || mine && st.Name != "" && s.Dir == For(base, chain, root, dir, st.Name).Dir {
+			out = append(out, Running{s, st})
+		}
+	}
+	slices.SortFunc(out, func(a, b Running) int { return strings.Compare(a.State.Name, b.State.Name) })
+	return out, nil
 }
 
 // Base is where stacks live: the user's cache directory.
@@ -159,6 +217,11 @@ func proxyConfig(c Config) ([]byte, error) {
 		FlareSystemsManager string `toml:"flare_systems_manager"`
 		Relay               string `toml:"relay"`
 		VoterRegistry       string `toml:"voter_registry"`
+		MachinePathManager  string `toml:"machine_path_manager"`
+	}
+	type governance struct {
+		Signers   []string `toml:"signers"`
+		Threshold uint64   `toml:"threshold"`
 	}
 	type ports struct {
 		Internal string `toml:"internal"`
@@ -172,23 +235,28 @@ func proxyConfig(c Config) ([]byte, error) {
 		Enable bool `toml:"enable"`
 	}
 	cfg := struct {
-		ChainID   uint64    `toml:"chain_id"`
-		RedisPort string    `toml:"redis_port"`
-		Chain     chain     `toml:"chain"`
-		DB        *DB       `toml:"db,omitempty"`
-		Logging   logging   `toml:"logging"`
-		Addresses addresses `toml:"addresses"`
-		Ports     ports     `toml:"ports"`
-		Direct    direct    `toml:"direct"`
+		ChainID   uint64 `toml:"chain_id"`
+		RedisPort string `toml:"redis_port"`
+		// short, so a list signed during a test reaches the node soon
+		PathsInterval string     `toml:"machine_path_list_fetch_interval"`
+		Chain         chain      `toml:"chain"`
+		DB            *DB        `toml:"db,omitempty"`
+		Logging       logging    `toml:"logging"`
+		Addresses     addresses  `toml:"addresses"`
+		Governance    governance `toml:"governance"`
+		Ports         ports      `toml:"ports"`
+		Direct        direct     `toml:"direct"`
 	}{
-		ChainID:   c.ChainID,
-		RedisPort: "redis:6379",
-		Chain:     chain{Source: "indexer"},
-		DB:        c.DB,
-		Logging:   logging{Level: "INFO", Format: "console"},
-		Addresses: addresses{c.FlareSystemsManager.Hex(), c.Relay.Hex(), c.VoterRegistry.Hex()},
-		Ports:     ports{strconv.Itoa(internalPort), strconv.Itoa(ExternalPort)},
-		Direct:    direct{Enable: true}, // the key comes from DIRECT_API_KEY
+		ChainID:       c.ChainID,
+		RedisPort:     "redis:6379",
+		PathsInterval: "30s",
+		Chain:         chain{Source: "indexer"},
+		DB:            c.DB,
+		Logging:       logging{Level: "INFO", Format: "console"},
+		Addresses:     addresses{c.FlareSystemsManager.Hex(), c.Relay.Hex(), c.VoterRegistry.Hex(), c.Manager.Hex()},
+		Governance:    governance{Signers: hexes(c.Signers), Threshold: c.Threshold},
+		Ports:         ports{strconv.Itoa(internalPort), strconv.Itoa(ExternalPort)},
+		Direct:        direct{Enable: true}, // the key comes from DIRECT_API_KEY
 	}
 	if c.DB == nil {
 		if c.RPC == "" {
@@ -203,12 +271,17 @@ func proxyConfig(c Config) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+func hexes(as []common.Address) []string {
+	out := make([]string, 0, len(as))
+	for _, a := range as {
+		out = append(out, a.Hex())
+	}
+	return out
+}
+
 // compose is the Compose file; JSON is YAML too.
 func (s Stack) compose(c Config) map[string]any {
-	signers := make([]string, 0, len(c.Signers))
-	for _, a := range c.Signers {
-		signers = append(signers, a.Hex())
-	}
+	signers := hexes(c.Signers)
 	port := map[string]any{"target": ExternalPort, "host_ip": "127.0.0.1"}
 	if c.Port != 0 {
 		port["published"] = strconv.Itoa(c.Port)
@@ -388,6 +461,11 @@ func tunnelURL(log string) string {
 
 // State is what a run did, kept so fce stop can undo it.
 type State struct {
+	// Chain, Root, Dir and Name are the stack's For arguments, so Find finds it.
+	Chain        string          `json:"chain,omitempty"`
+	Root         string          `json:"root,omitempty"`
+	Dir          string          `json:"dir,omitempty"`
+	Name         string          `json:"name,omitempty"`
 	ChainID      uint64          `json:"chainId"`
 	ExtensionID  uint64          `json:"extensionId"`
 	Owner        common.Address  `json:"owner"`

@@ -17,12 +17,54 @@ import (
 
 func TestFor(t *testing.T) {
 	t.Parallel()
-	s := For("/base", "coston2", "/home/dev/fork", "examples/direct")
+	s := For("/base", "coston2", "/home/dev/fork", "examples/direct", "")
 	assert.Equal(t, "/base/coston2-examples-direct-"+s.Dir[len(s.Dir)-8:], s.Dir)
 	assert.Equal(t, "fce-"+filepath.Base(s.Dir), s.Project)
-	assert.NotEqual(t, s, For("/base", "coston2", "/home/dev/other", "examples/direct"), "another fork")
-	assert.NotEqual(t, s, For("/base", "anvil-coston2", "/home/dev/fork", "examples/direct"), "another chain")
-	assert.Regexp(t, `^fce-[a-z0-9-]+$`, For("/b", "anvil-31337", "/r", "Ex_1/A.b").Project)
+	assert.NotEqual(t, s, For("/base", "coston2", "/home/dev/other", "examples/direct", ""), "another fork")
+	assert.NotEqual(t, s, For("/base", "anvil-coston2", "/home/dev/fork", "examples/direct", ""), "another chain")
+	assert.Regexp(t, `^fce-[a-z0-9-]+$`, For("/b", "anvil-31337", "/r", "Ex_1/A.b", "").Project)
+	b := For("/base", "coston2", "/home/dev/fork", "examples/direct", "b")
+	assert.Equal(t, "/base/coston2-examples-direct-b-"+b.Dir[len(b.Dir)-8:], b.Dir)
+	assert.NotEqual(t, s.Dir[len(s.Dir)-8:], b.Dir[len(b.Dir)-8:])
+}
+
+func TestCheckName(t *testing.T) {
+	t.Parallel()
+	for _, n := range []string{"b", "second", "m-2", "0123456789abcdef"} {
+		require.NoError(t, CheckName(n), n)
+	}
+	for _, n := range []string{"", "-b", "B", "a_b", "a b", "0123456789abcdefg", Default} {
+		require.Error(t, CheckName(n), n)
+	}
+}
+
+func TestFind(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	got, err := Find(filepath.Join(base, "none"), "coston2", "/fork", "template")
+	require.NoError(t, err)
+	assert.Empty(t, got)
+
+	save := func(name string, st *State) Stack {
+		s := For(base, "coston2", "/fork", "template", name)
+		require.NoError(t, os.MkdirAll(s.Dir, 0o700))
+		require.NoError(t, s.SaveState(st))
+		return s
+	}
+	def := save("", &State{ChainID: 114}) // a state from before names
+	b := save("b", &State{Chain: "coston2", Root: "/fork", Dir: "template", Name: "b"})
+	save("c", &State{Chain: "coston2", Root: "/other", Dir: "template", Name: "c"})
+	require.NoError(t, os.MkdirAll(For(base, "coston2", "/fork", "template", "d").Dir, 0o700)) // no state
+	other := For(base, "coston2", "/fork", "direct", "")
+	require.NoError(t, os.MkdirAll(other.Dir, 0o700))
+	require.NoError(t, other.SaveState(&State{Chain: "coston2", Root: "/fork", Dir: "direct"}))
+
+	got, err = Find(base, "coston2", "/fork", "template")
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, def.Dir, got[0].Dir)
+	assert.Equal(t, b.Dir, got[1].Dir)
+	assert.Equal(t, "b", got[1].State.Name)
 }
 
 func TestReadDB(t *testing.T) {
@@ -47,7 +89,7 @@ func TestReadDB(t *testing.T) {
 
 func TestWrite(t *testing.T) {
 	t.Parallel()
-	s := For(t.TempDir(), "coston2", "/fork", "template")
+	s := For(t.TempDir(), "coston2", "/fork", "template", "")
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
 	owner := common.HexToAddress("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
@@ -57,6 +99,7 @@ func TestWrite(t *testing.T) {
 		FlareSystemsManager: common.HexToAddress("0xA90Db6D10F856799b10ef2A77EBCbF460aC71e52"),
 		Relay:               common.HexToAddress("0x5017728F117501A24EF9C3756C07f0d564598596"),
 		VoterRegistry:       common.HexToAddress("0x6a0AF07b7972177B176d3D422555cbc98DfDe914"),
+		Manager:             common.HexToAddress("0x1a9C4A0f9D76c0b1D91d22E24E573a9b377618aE"),
 		DB:                  &DB{Host: "db", Port: 3306, Database: "indexer", Username: "u", Password: `p"w\`},
 		RPC:                 "https://rpc.example/ext/C/rpc",
 		Tunnel:              true,
@@ -77,7 +120,7 @@ func TestWrite(t *testing.T) {
 	var cfg map[string]any
 	_, err = toml.DecodeFile(filepath.Join(s.Dir, "proxy.toml"), &cfg)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"chain_id", "redis_port", "chain", "db", "logging", "addresses", "ports", "direct"}, keys(cfg))
+	assert.ElementsMatch(t, []string{"chain_id", "redis_port", "machine_path_list_fetch_interval", "chain", "db", "logging", "addresses", "governance", "ports", "direct"}, keys(cfg))
 	assert.Equal(t, int64(114), cfg["chain_id"])
 	assert.Equal(t, map[string]any{"source": "indexer"}, cfg["chain"], "the database wins over the RPC")
 	assert.Equal(t, map[string]any{"level": "INFO", "format": "console"}, cfg["logging"])
@@ -88,7 +131,10 @@ func TestWrite(t *testing.T) {
 		"flare_systems_manager": "0xA90Db6D10F856799b10ef2A77EBCbF460aC71e52",
 		"relay":                 "0x5017728F117501A24EF9C3756C07f0d564598596",
 		"voter_registry":        "0x6a0AF07b7972177B176d3D422555cbc98DfDe914",
+		"machine_path_manager":  "0x1a9C4A0f9D76c0b1D91d22E24E573a9b377618aE",
 	}, cfg["addresses"])
+	assert.Equal(t, map[string]any{"signers": []any{owner.Hex(), "0x0000000000000000000000000000000000000002"}, "threshold": int64(1)}, cfg["governance"])
+	assert.Equal(t, "30s", cfg["machine_path_list_fetch_interval"])
 
 	env, err := os.ReadFile(filepath.Join(s.Dir, "proxy.env"))
 	require.NoError(t, err)
@@ -131,7 +177,7 @@ func TestWrite(t *testing.T) {
 	}
 
 	c.Tunnel, c.Port = false, 16662
-	s2 := For(t.TempDir(), "coston2", "/fork", "template")
+	s2 := For(t.TempDir(), "coston2", "/fork", "template", "")
 	require.NoError(t, s2.Write(c, key, "k"))
 	b, err = os.ReadFile(filepath.Join(s2.Dir, "compose.json"))
 	require.NoError(t, err)
@@ -157,7 +203,7 @@ func TestWriteRPC(t *testing.T) {
 	// $ and " #" would be mangled in proxy.env
 	rpc := "https://rpc.example/ext/C/rpc?x-apikey=s3cr$t #x"
 	c := Config{Image: "fce/template", ChainID: 114, ExtensionID: big.NewInt(1), RPC: rpc}
-	s := For(t.TempDir(), "coston2", "/fork", "template")
+	s := For(t.TempDir(), "coston2", "/fork", "template", "")
 	require.NoError(t, s.Write(c, key, "k"))
 
 	var cfg map[string]any
@@ -172,12 +218,12 @@ func TestWriteRPC(t *testing.T) {
 	}
 
 	c.RPC = ""
-	require.ErrorContains(t, For(t.TempDir(), "coston2", "/fork", "template").Write(c, key, "k"), "no chain source")
+	require.ErrorContains(t, For(t.TempDir(), "coston2", "/fork", "template", "").Write(c, key, "k"), "no chain source")
 }
 
 func TestCmdPlatform(t *testing.T) {
 	t.Parallel()
-	s := For(t.TempDir(), "coston2", "/fork", "template")
+	s := For(t.TempDir(), "coston2", "/fork", "template", "")
 	var last string
 	for _, kv := range s.cmd(t.Context(), "up").Env {
 		if v, ok := strings.CutPrefix(kv, "DOCKER_DEFAULT_PLATFORM="); ok {

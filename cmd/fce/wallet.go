@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,14 +20,17 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
-	teetypes "github.com/flare-foundation/fcc-node/pkg/types"
 	"github.com/flare-foundation/fce-tooling/internal/chain"
 	"github.com/flare-foundation/fce-tooling/internal/machine"
 	"github.com/flare-foundation/fce-tooling/internal/record"
+	"github.com/flare-foundation/fce-tooling/internal/stack"
+	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/extensiongovernance"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/extensionmanager"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/machinemanager"
+	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/machinepathmanager"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/operationfees"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/ownerallowlist"
+	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/walletbackupmanager"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/walletkeymanager"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/walletmanager"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/walletprojectmanager"
@@ -48,12 +52,12 @@ const (
 )
 
 // The subcommands of fce wallet; without one, it runs all three for one key.
-var walletSubs = []string{"create", "add-key", "enable"}
+var walletSubs = []string{"create", "add-key", "enable", "restore"}
 
 type walletOpts struct {
-	wallet, tee, proxy string
-	timeout            time.Duration
-	threshold          uint64
+	wallet, tee, proxy, name, from, to, key string
+	timeout                                 time.Duration
+	threshold                               uint64
 }
 
 func walletCmd(ctx context.Context, args []string) int {
@@ -66,6 +70,13 @@ func walletCmd(ctx context.Context, args []string) int {
 		if sub == "add-key" || sub == "enable" {
 			fs.StringVar(&o.wallet, "wallet", "", "the wallet's id; the one fce wallet is setting up if unset")
 		}
+		if sub == "restore" {
+			fs.StringVar(&o.wallet, "wallet", "", "the wallet's id; the project's only wallet if unset")
+			fs.StringVar(&o.from, "from", "", "the TEE holding the keys: an address, or the -name of a machine fce runs, "+stack.Default+" for the one run without")
+			fs.StringVar(&o.to, "to", "", "the TEE to copy them to, a machine of the extension in production: an address, or a -name as -from takes")
+			fs.StringVar(&o.key, "key", "", "the key's id; every key of the wallet -from holds and -to doesn't if unset")
+			fs.DurationVar(&o.timeout, "timeout", 10*time.Minute, "how long to wait for each step: the nodes taking the machine path list, the backup, the restore")
+		}
 		if sub == "" || sub == "add-key" {
 			fs.StringVar(&o.tee, "tee", "", "the TEE that generates the key, a machine of the extension in production; fce run's if unset")
 			fs.StringVar(&o.proxy, "proxy", "", "the machine's proxy URL, in place of the one on chain")
@@ -74,12 +85,20 @@ func walletCmd(ctx context.Context, args []string) int {
 		if sub == "enable" {
 			fs.Uint64Var(&o.threshold, "threshold", 1, "how many of the wallet's keys a signature needs")
 		}
+		if sub == "" || sub == "add-key" {
+			nameFlag(fs, &o.name)
+		}
 	}
 	name := "wallet"
 	if sub != "" {
 		name += " " + sub
 	}
-	return sessionCmd(ctx, name, args, true, extra, func(s *session) error { return s.wallet(ctx, sub, o) })
+	return sessionCmd(ctx, name, args, true, extra, func(s *session) error {
+		if err := s.setName(o.name); err != nil {
+			return err
+		}
+		return s.wallet(ctx, sub, o)
+	})
 }
 
 // walletSession is a wallet command's contracts, on the session's chain.
@@ -91,6 +110,9 @@ type walletSession struct {
 	wm   *walletmanager.WalletManager
 	wkm  *walletkeymanager.WalletKeyManager
 	mm   *machinemanager.MachineManagerCaller
+	mpm  *machinepathmanager.MachinePathManager
+	wbm  *walletbackupmanager.WalletBackupManager
+	eg   *extensiongovernance.ExtensionGovernance
 	fees *operationfees.OperationFeesCaller
 	abis []*abi.ABI
 }
@@ -120,9 +142,19 @@ func (s *session) walletContracts() (*walletSession, error) {
 	if ws.fees, err = operationfees.NewOperationFeesCaller(m, c); err != nil {
 		return nil, err
 	}
+	if ws.mpm, err = machinepathmanager.NewMachinePathManager(m, c); err != nil {
+		return nil, err
+	}
+	if ws.wbm, err = walletbackupmanager.NewWalletBackupManager(m, c); err != nil {
+		return nil, err
+	}
+	if ws.eg, err = extensiongovernance.NewExtensionGovernance(m, c); err != nil {
+		return nil, err
+	}
 	for _, md := range []*bind.MetaData{
 		extensionmanager.ExtensionManagerMetaData, ownerallowlist.OwnerAllowlistMetaData, machinemanager.MachineManagerMetaData,
 		walletprojectmanager.WalletProjectManagerMetaData, walletmanager.WalletManagerMetaData, walletkeymanager.WalletKeyManagerMetaData,
+		machinepathmanager.MachinePathManagerMetaData, walletbackupmanager.WalletBackupManagerMetaData,
 	} {
 		if a, err := md.GetAbi(); err == nil {
 			ws.abis = append(ws.abis, a)
@@ -191,6 +223,16 @@ func (s *session) wallet(ctx context.Context, sub string, o walletOpts) error {
 			return err
 		}
 		return ws.describe(ctx, os.Stdout, walletID, "")
+	case "restore":
+		var key *uint64
+		if o.key != "" {
+			k, err := strconv.ParseUint(o.key, 10, 64)
+			if err != nil {
+				return fmt.Errorf("-key %q: a key id, a number", o.key)
+			}
+			key = &k
+		}
+		return ws.restore(ctx, id, walletFlag, key, o)
 	}
 	// the machine first: without one, nothing is worth sending
 	m, err := ws.machine(ctx, id, teeFlag, o.proxy)
@@ -217,7 +259,7 @@ func (s *session) wallet(ctx context.Context, sub string, o walletOpts) error {
 		return err
 	}
 	if m.run {
-		fmt.Println("its key lives as long as fce run's machine: an enabled wallet takes no more keys, so the next run needs a new wallet")
+		fmt.Println("its key lives as long as fce run's machine, unless fce wallet restore copies it to another first")
 	}
 	return nil
 }
@@ -259,19 +301,23 @@ type machineTarget struct {
 // machine is the TEE tee, or fce run's machine if tee is nil: a machine of the
 // extension in production, with its proxy's URL from chain unless proxy is set.
 func (ws *walletSession) machine(ctx context.Context, id *big.Int, tee *common.Address, proxy string) (machineTarget, error) {
-	st, state, err := ws.stack()
-	if err != nil {
-		return machineTarget{}, err
-	}
-	running := state != nil && state.TeeID != nil && state.ProxyID != nil && state.URL != ""
 	call := ws.call(ctx)
 	var t machineTarget
+	var st stack.Stack
 	if tee == nil {
-		if !running {
+		s, state, err := ws.stack()
+		if err != nil {
+			return t, err
+		}
+		if state == nil || state.TeeID == nil || state.ProxyID == nil || state.URL == "" {
 			return t, fmt.Errorf("no machine of %s is running on %s: fce run -detach first, or name a machine in production with -tee", ws.ext.Dir, ws.c.Name)
 		}
+		st = s
 		t = machineTarget{tee: *state.TeeID, proxyID: *state.ProxyID, url: state.URL, run: true}
 	} else {
+		if ws.name != "" {
+			return t, errors.New("-tee and -name both name the machine: give one")
+		}
 		ext, err := ws.mm.GetExtensionId(call, *tee)
 		if err != nil {
 			return t, fmt.Errorf("reading TEE %s: %w", *tee, chain.Explain(err, ws.abis...))
@@ -283,7 +329,16 @@ func (ws *walletSession) machine(ctx context.Context, id *big.Int, tee *common.A
 		if err != nil {
 			return t, fmt.Errorf("reading TEE %s: %w", *tee, chain.Explain(err, ws.abis...))
 		}
-		t = machineTarget{tee: *tee, proxyID: m.TeeProxyId, url: m.Url, run: running && *state.TeeID == *tee}
+		t = machineTarget{tee: *tee, proxyID: m.TeeProxyId, url: m.Url}
+		rs, err := ws.running()
+		if err != nil {
+			return t, err
+		}
+		for _, r := range rs {
+			if r.State.TeeID != nil && *r.State.TeeID == *tee {
+				st, t.run = r.Stack, true
+			}
+		}
 	}
 	t.check = func() error { return nil }
 	if t.run {
@@ -297,7 +352,7 @@ func (ws *walletSession) machine(ctx context.Context, id *big.Int, tee *common.A
 		return t, fmt.Errorf("reading TEE %s's status: %w", t.tee, err)
 	}
 	if status != statusProduction {
-		return t, fmt.Errorf("TEE %s is %s, not in production: only a machine in production generates keys", t.tee, machineStatus(status))
+		return t, fmt.Errorf("TEE %s is %s, not in production: only a machine in production takes keys", t.tee, machineStatus(status))
 	}
 	if proxy != "" {
 		t.url = proxy
@@ -738,38 +793,11 @@ func (ws *walletSession) addKey(ctx context.Context, k *record.PendingKey, walle
 
 // confirm waits for machine m's KEY_GENERATE result and confirms the key with its proof.
 func (ws *walletSession) confirm(ctx context.Context, m machineTarget, walletID common.Hash, keyID uint64, instruction common.Hash, timeout time.Duration) error {
-	chainID := ws.c.ID.Uint64()
-	p := machine.New(m.url, 30*time.Second)
-	var res *teetypes.ActionResponse
-	start := time.Now()
-	err := pollUntil(ctx, m.check, start.Add(timeout), resultPoll, func() (bool, error) {
-		r, err := p.Result(ctx, instruction, teetypes.Threshold)
-		if errors.Is(err, machine.ErrNotFound) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		if machine.Declined(r) {
-			return false, errors.New("the data providers declined the KEY_GENERATE instruction")
-		}
-		if err := machine.Verify(r, chainID, m.tee, m.proxyID); err != nil {
-			return false, err
-		}
-		if r.Result.Status != 1 {
-			return false, fmt.Errorf("KEY_GENERATE: status %d: %s", r.Result.Status, r.Result.Log)
-		}
-		res = r
-		return true, nil
-	})
-	if errors.Is(err, errTimeout) {
-		return fmt.Errorf("no KEY_GENERATE result from %s in %s; run the command again to wait longer", m.url, timeout)
-	}
+	res, err := ws.result(ctx, m, instruction, op.KeyGenerate, timeout)
 	if err != nil {
 		return err
 	}
-	stepOK("key generated", "signed by TEE %s, %s after asking", m.tee, since(start))
-	proof, sig, err := machine.KeyProof(res.Result.Data, chainID, m.tee)
+	proof, sig, err := machine.KeyProof(res.Result.Data, ws.c.ID.Uint64(), m.tee)
 	if err != nil {
 		return err
 	}
@@ -931,6 +959,9 @@ func (s *session) wallets(ctx context.Context) error {
 			key = fmt.Sprintf("key %d", *k.KeyID)
 		}
 		fmt.Printf("      waiting: wallet %s, %s on TEE %s\n", k.Wallet, key, k.TEE)
+	}
+	for _, r := range p.Restores {
+		fmt.Printf("      restoring: wallet %s key %d from TEE %s to TEE %s\n", r.Wallet, r.KeyID, r.From, r.To)
 	}
 	return nil
 }
