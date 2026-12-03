@@ -14,14 +14,18 @@ import (
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	teetypes "github.com/flare-foundation/fcc-node/pkg/types"
+	"github.com/flare-foundation/fce-tooling/internal/chain"
 	"github.com/flare-foundation/fce-tooling/internal/machine"
 	"github.com/flare-foundation/fce-tooling/internal/record"
 	"github.com/flare-foundation/fce-tooling/internal/stack"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/system"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/machinepathmanager"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/walletbackupmanager"
+	"github.com/flare-foundation/go-flare-common/pkg/signing"
 	"github.com/flare-foundation/go-flare-common/pkg/tee/op"
+	"github.com/flare-foundation/go-flare-common/pkg/tee/structs/machinepath"
 )
 
 // restore copies keys of a wallet from TEE o.from to TEE o.to: a machine path
@@ -58,6 +62,16 @@ func (ws *walletSession) restore(ctx context.Context, id *big.Int, wallet *commo
 		}
 		for _, k := range keys {
 			if err := ws.restoreKey(ctx, walletID, k, from, to, o.timeout); err != nil {
+				return err
+			}
+		}
+	} else if ws.rec.MachinePaths != nil {
+		ok, err := ws.mpm.IsMachinePathValid(ws.call(ctx), id, from.tee, to.tee)
+		if err != nil {
+			return fmt.Errorf("reading the machine paths: %w", err)
+		}
+		if ok {
+			if err := ws.leavePaths(); err != nil {
 				return err
 			}
 		}
@@ -148,8 +162,7 @@ func (ws *walletSession) restoreKeys(ctx context.Context, walletID common.Hash, 
 // to, making a new list of the active one's paths and that pair if it doesn't,
 // then waits until both nodes have the list.
 func (ws *walletSession) paths(ctx context.Context, id *big.Int, from, to machineTarget, timeout time.Duration) error {
-	call := ws.call(ctx)
-	ok, err := ws.mpm.IsMachinePathValid(call, id, from.tee, to.tee)
+	ok, err := ws.mpm.IsMachinePathValid(ws.call(ctx), id, from.tee, to.tee)
 	if err != nil {
 		return fmt.Errorf("reading the machine paths: %w", err)
 	}
@@ -159,6 +172,9 @@ func (ws *walletSession) paths(ctx context.Context, id *big.Int, from, to machin
 			return err
 		}
 		stepOK("machine paths", "list %d lets TEE %s's keys go to TEE %s", nonce, from.tee, to.tee)
+		if err := ws.leavePaths(); err != nil {
+			return err
+		}
 	} else if nonce, err = ws.newPaths(ctx, id, from.tee, to.tee); err != nil {
 		return err
 	}
@@ -166,7 +182,7 @@ func (ws *walletSession) paths(ctx context.Context, id *big.Int, from, to machin
 }
 
 // activePaths is the extension's active machine path list, the latest signed, and its paths; 0 if none is.
-func (ws *walletSession) activePaths(ctx context.Context, id *big.Int) (uint64, []machinepathmanager.IMachinePathManagerMachinePath, error) {
+func (ws *walletSession) activePaths(ctx context.Context, id *big.Int) (uint64, []machinePath, error) {
 	call := ws.call(ctx)
 	count, err := ws.mpm.GetMachinePathListsCount(call, id)
 	if err != nil {
@@ -185,38 +201,149 @@ func (ws *walletSession) activePaths(ctx context.Context, id *big.Int) (uint64, 
 	return 0, nil, nil
 }
 
-func hasPath(paths []machinepathmanager.IMachinePathManagerMachinePath, from, to common.Address) bool {
-	return slices.ContainsFunc(paths, func(p machinepathmanager.IMachinePathManagerMachinePath) bool {
+// machinePath is a path of a machine path list.
+type machinePath = machinepathmanager.IMachinePathManagerMachinePath
+
+// recordPath is record.PendingPaths' path type: must match it.
+type recordPath = struct {
+	SourceTeeIds      []common.Address `json:"sourceTeeIds"`
+	DestinationTeeIds []common.Address `json:"destinationTeeIds"`
+}
+
+func recordedPaths(pp *record.PendingPaths) []machinePath {
+	out := make([]machinePath, len(pp.Paths))
+	for i, p := range pp.Paths {
+		out[i] = machinePath(p)
+	}
+	return out
+}
+
+func hasPath(paths []machinePath, from, to common.Address) bool {
+	return slices.ContainsFunc(paths, func(p machinePath) bool {
 		return slices.Contains(p.SourceTeeIds, from) && slices.Contains(p.DestinationTeeIds, to)
 	})
 }
 
+// pathTees is each TEE of paths once, in order.
+func pathTees(paths []machinePath) []common.Address {
+	var out []common.Address
+	for _, p := range paths {
+		for _, t := range slices.Concat(p.SourceTeeIds, p.DestinationTeeIds) {
+			if !slices.Contains(out, t) {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// errPathsChanged means a machine path list holds other paths than fce added.
+var errPathsChanged = errors.New("someone else changed it")
+
+// checkPaths fails unless got is want exactly, in order: the contract keeps the order it got them in.
+func checkPaths(got, want []machinePath) error {
+	if !slices.EqualFunc(got, want, func(a, b machinePath) bool {
+		return slices.Equal(a.SourceTeeIds, b.SourceTeeIds) && slices.Equal(a.DestinationTeeIds, b.DestinationTeeIds)
+	}) {
+		return errPathsChanged
+	}
+	return nil
+}
+
+// errHashMismatch means the chain's message hash of a machine path list isn't fce's.
+var errHashMismatch = errors.New("the chain's message hash isn't the hash of the paths fce added")
+
+// pathsHash is the message hash of machine path list nonce of paths, as
+// finalizeMachinePathList computes it, checked against onChain's.
+func pathsHash(chainID uint64, id *big.Int, nonce uint64, paths []machinePath, onChain common.Hash) (common.Hash, error) {
+	ps := make([]machinepath.IMachinePathManagerMachinePath, len(paths))
+	for i, p := range paths {
+		ps[i] = machinepath.IMachinePathManagerMachinePath(p)
+	}
+	d, err := teetypes.MachinePathListDataHash(common.BigToHash(id), nonce, ps)
+	if err != nil {
+		return common.Hash{}, fmt.Errorf("hashing the machine paths: %w", err)
+	}
+	h, err := signing.NewPayload(signing.TEEMachinePathList, chainID, d).Hash()
+	if err != nil {
+		return common.Hash{}, fmt.Errorf("hashing the machine paths: %w", err)
+	}
+	if common.Hash(h) != onChain {
+		return common.Hash(h), fmt.Errorf("%w: %s, not %s", errHashMismatch, onChain, common.Hash(h))
+	}
+	return h, nil
+}
+
+// leavePaths forgets the machine path list an earlier run left in the record.
+func (ws *walletSession) leavePaths() error {
+	pp := ws.rec.MachinePaths
+	if pp == nil {
+		return nil
+	}
+	if pp.Nonce != nil {
+		fmt.Printf("      forgetting machine path list %d, an earlier run's\n", *pp.Nonce)
+	}
+	ws.rec.MachinePaths = nil
+	return ws.save()
+}
+
+// samePaths is checkPaths for list nonce, forgetting the list on a mismatch.
+func (ws *walletSession) samePaths(nonce uint64, got, want []machinePath) error {
+	if checkPaths(got, want) == nil {
+		return nil
+	}
+	ws.rec.MachinePaths = nil
+	if err := ws.save(); err != nil {
+		return err
+	}
+	return fmt.Errorf("machine path list %d holds %d paths, not the %d fce added: %w; fce leaves it unsigned, run this again to make a new list", nonce, len(got), len(want), errPathsChanged)
+}
+
 // newPaths makes, signs and activates a machine path list of the active one's
 // paths and from → to, resuming the one an earlier run left in the record.
+// The record keeps those paths: fce finalizes and signs no list that holds others.
 func (ws *walletSession) newPaths(ctx context.Context, id *big.Int, from, to common.Address) (uint64, error) {
 	call := ws.call(ctx)
-	// a list fce can't sign isn't worth paying for
-	g, err := latestGovernance(ctx, ws.eg, id)
-	if err != nil {
-		return 0, err
-	}
-	if g == nil || !slices.Contains(g.Signers, ws.w.Address) {
-		return 0, fmt.Errorf("no machine path list lets TEE %s's keys go to TEE %s, and only the governance's signers can sign a new one; %s is none of them: fce governance with it, before fce run, since machines attest the governance they start with", from, to, ws.w.Address)
-	}
-	if pp := ws.rec.MachinePaths; pp != nil && pp.Nonce != nil {
-		list, err := ws.mpm.GetMachinePathList(call, id, new(big.Int).SetUint64(*pp.Nonce))
-		if err != nil {
-			return 0, fmt.Errorf("reading machine path list %d: %w", *pp.Nonce, err)
-		}
-		if len(list.Paths) > 0 && !hasPath(list.Paths, from, to) {
-			fmt.Printf("      leaving machine path list %d, an earlier run's, for another pair\n", *pp.Nonce)
-			ws.rec.MachinePaths = nil
+	if pp := ws.rec.MachinePaths; pp != nil && !hasPath(recordedPaths(pp), from, to) {
+		if err := ws.leavePaths(); err != nil {
+			return 0, err
 		}
 	}
 	if ws.rec.MachinePaths == nil {
 		ws.rec.MachinePaths = &record.PendingPaths{}
 	}
 	pp := ws.rec.MachinePaths
+	added := false
+	if pp.Nonce != nil {
+		list, err := ws.mpm.GetMachinePathList(call, id, new(big.Int).SetUint64(*pp.Nonce))
+		if err != nil {
+			return 0, fmt.Errorf("reading machine path list %d: %w", *pp.Nonce, err)
+		}
+		if len(list.Paths) > 0 {
+			if err := ws.samePaths(*pp.Nonce, list.Paths, recordedPaths(pp)); err != nil {
+				return 0, err
+			}
+			added = true
+		}
+	}
+	// fixed once adding them is sent
+	if !added && pp.AddTx == nil {
+		_, active, err := ws.activePaths(ctx, id)
+		if err != nil {
+			return 0, err
+		}
+		pp.Paths = nil
+		for _, p := range append(active, machinePath{SourceTeeIds: []common.Address{from}, DestinationTeeIds: []common.Address{to}}) {
+			pp.Paths = append(pp.Paths, recordPath(p))
+		}
+	}
+	want := recordedPaths(pp)
+	if !added {
+		// a list fce can't sign isn't worth paying for
+		if err := ws.checkSigner(ctx, id, want); err != nil {
+			return 0, err
+		}
+	}
 	if pp.Nonce == nil {
 		r, err := ws.transactRecorded(ctx, "creating a machine path list", &pp.CreateTx, ws.save, func(o *bind.TransactOpts) (*types.Transaction, error) {
 			return ws.mpm.CreateNewMachinePathList(o, id)
@@ -240,82 +367,274 @@ func (ws *walletSession) newPaths(ctx context.Context, id *big.Int, from, to com
 	}
 	nonce := *pp.Nonce
 	n := new(big.Int).SetUint64(nonce)
+	if !added {
+		if _, err := ws.transactRecorded(ctx, "adding the machine paths", &pp.AddTx, ws.save, func(o *bind.TransactOpts) (*types.Transaction, error) {
+			return ws.mpm.AddMachinePaths(o, id, n, want)
+		}); err != nil {
+			return 0, err
+		}
+		pp.AddTx = nil
+		stepOK("machine paths", "list %d: the %d paths of the active list, and TEE %s → TEE %s", nonce, len(want)-1, from, to)
+	}
 	list, err := ws.mpm.GetMachinePathList(call, id, n)
 	if err != nil {
 		return 0, fmt.Errorf("reading machine path list %d: %w", nonce, err)
 	}
-	if len(list.Paths) == 0 {
-		_, active, err := ws.activePaths(ctx, id)
-		if err != nil {
-			return 0, err
-		}
-		paths := append(active, machinepathmanager.IMachinePathManagerMachinePath{SourceTeeIds: []common.Address{from}, DestinationTeeIds: []common.Address{to}})
-		if err := ws.transact(ctx, "adding the machine paths", func(o *bind.TransactOpts) (*types.Transaction, error) {
-			return ws.mpm.AddMachinePaths(o, id, n, paths)
-		}); err != nil {
-			return 0, err
-		}
-		stepOK("machine paths", "list %d: TEE %s → TEE %s, and the %d paths of the active list", nonce, from, to, len(active))
+	if err := ws.samePaths(nonce, list.Paths, want); err != nil {
+		return 0, err
 	}
 	finalized, err := ws.mpm.IsMachinePathListFinalized(call, id, n)
 	if err != nil {
 		return 0, fmt.Errorf("reading machine path list %d: %w", nonce, err)
 	}
 	if !finalized {
-		if err := ws.transact(ctx, "finalizing the machine path list", func(o *bind.TransactOpts) (*types.Transaction, error) {
+		if err := ws.checkInvolved(ctx, id, nonce, list.InvolvedGovernanceHashes); err != nil {
+			return 0, err
+		}
+		if _, err := ws.transactRecorded(ctx, "finalizing the machine path list", &pp.FinalizeTx, ws.save, func(o *bind.TransactOpts) (*types.Transaction, error) {
 			return ws.mpm.FinalizeMachinePathList(o, id, n)
 		}); err != nil {
 			return 0, err
 		}
+		pp.FinalizeTx = nil
 	}
-	if err := ws.signPaths(ctx, id, n); err != nil {
+	if err := ws.signPaths(ctx, id, pp); err != nil {
 		return 0, err
+	}
+	// a newer list, signed meanwhile, stays active
+	if ok, err := ws.mpm.IsMachinePathValid(call, id, from, to); err != nil {
+		return 0, fmt.Errorf("reading the machine paths: %w", err)
+	} else if !ok {
+		ws.rec.MachinePaths = nil
+		if err := ws.save(); err != nil {
+			return 0, err
+		}
+		return 0, fmt.Errorf("machine path list %d is signed, but a newer one without TEE %s → TEE %s is active; run this again to make a new list", nonce, from, to)
 	}
 	ws.rec.MachinePaths = nil
 	return nonce, ws.save()
 }
 
-// signPaths signs machine path list n as the governance's signer, unless it
-// is signed already; it fails while the list needs other signers too.
-func (ws *walletSession) signPaths(ctx context.Context, id, n *big.Int) error {
-	call := ws.call(ctx)
-	signed, err := ws.mpm.IsMachinePathListSigned(call, id, n)
-	if err != nil {
-		return fmt.Errorf("reading machine path list %s: %w", n, err)
+// checkSigner fails unless the account is a signer of a governance a TEE of paths
+// registered with: signMachinePathList counts no other signature.
+func (ws *walletSession) checkSigner(ctx context.Context, id *big.Int, paths []machinePath) error {
+	var hashes []common.Hash
+	tees := map[common.Hash][]common.Address{}
+	for _, t := range pathTees(paths) {
+		h, err := ws.teeGovernance(ctx, id, t)
+		if err != nil {
+			return err
+		}
+		if _, ok := tees[h]; !ok {
+			hashes = append(hashes, h)
+		}
+		tees[h] = append(tees[h], t)
 	}
-	if signed {
-		stepOK("machine paths", "list %s signed (already)", n)
+	not := make([]string, 0, len(hashes))
+	for _, h := range hashes {
+		ok, err := ws.eg.IsTeeGovernanceSigner(ws.call(ctx), id, h, ws.w.Address)
+		if err != nil {
+			return fmt.Errorf("reading governance %s's signers: %w", h, err)
+		}
+		if ok {
+			return nil
+		}
+		not = append(not, fmt.Sprintf("governance %s, of TEE %s", h, joinAddresses(tees[h])))
+	}
+	return fmt.Errorf("a new machine path list counts only the signatures of signers of the governances its TEEs registered with; %s is a signer of none: %s. A machine registers with the governance latest when it starts: fce governance with this account before fce run", ws.w.Address, strings.Join(not, "; "))
+}
+
+// checkInvolved fails unless the account is a signer of a governance of hashes, list nonce's.
+func (ws *walletSession) checkInvolved(ctx context.Context, id *big.Int, nonce uint64, hashes [][32]byte) error {
+	for _, h := range hashes {
+		ok, err := ws.eg.IsTeeGovernanceSigner(ws.call(ctx), id, h, ws.w.Address)
+		if err != nil {
+			return fmt.Errorf("reading governance %s's signers: %w", common.Hash(h), err)
+		}
+		if ok {
+			return nil
+		}
+	}
+	hs := make([]string, len(hashes))
+	for i, h := range hashes {
+		hs[i] = common.Hash(h).Hex()
+	}
+	return fmt.Errorf("machine path list %d counts only the signatures of signers of governance %s; %s is none of them, so fce leaves it unfinalized", nonce, strings.Join(hs, ", "), ws.w.Address)
+}
+
+// teeStates is the slot of MachineManager's teeMachineStates mapping, at
+// fsc-v2's layout: field 3 of ERC-7201 namespace tee.MachineManager.State.
+var teeStates = new(big.Int).Add(erc7201Slot("tee.MachineManager.State"), big.NewInt(3))
+
+// TeeMachineState's fields teeGovernance reads, by slot offset.
+const (
+	teeExtensionSlot  = 0
+	teeProxySlot      = 5
+	teeGovernanceSlot = 8
+)
+
+func erc7201Slot(namespace string) *big.Int {
+	n := new(big.Int).SetBytes(crypto.Keccak256([]byte(namespace)))
+	h := crypto.Keccak256(common.BigToHash(n.Sub(n, big.NewInt(1))).Bytes())
+	h[31] = 0
+	return new(big.Int).SetBytes(h)
+}
+
+// teeStateSlot is the first slot of TEE tee's TeeMachineState.
+func teeStateSlot(tee common.Address) *big.Int {
+	return new(big.Int).SetBytes(crypto.Keccak256(common.LeftPadBytes(tee.Bytes(), 32), common.BigToHash(teeStates).Bytes()))
+}
+
+// teeGovernance is the governance hash TEE tee registered with. MachineManager has
+// no getter for it, so fce reads its storage, checked against getters of other fields.
+func (ws *walletSession) teeGovernance(ctx context.Context, id *big.Int, tee common.Address) (common.Hash, error) {
+	call := ws.call(ctx)
+	base := teeStateSlot(tee)
+	var v [teeGovernanceSlot + 1]common.Hash
+	for _, off := range []int64{teeExtensionSlot, teeProxySlot, teeGovernanceSlot} {
+		b, err := ws.c.Client.StorageAt(ctx, ws.c.Manager, common.BigToHash(new(big.Int).Add(base, big.NewInt(off))), nil)
+		if err != nil {
+			return common.Hash{}, fmt.Errorf("reading TEE %s's governance hash: %w", tee, err)
+		}
+		v[off] = common.BytesToHash(b)
+	}
+	m, err := ws.mm.GetTeeMachine(call, tee)
+	if err != nil {
+		return common.Hash{}, fmt.Errorf("reading TEE %s: %w", tee, chain.Explain(err, ws.abis...))
+	}
+	if m.TeeProxyId == (common.Address{}) || common.BytesToAddress(v[teeProxySlot][:]) != m.TeeProxyId {
+		return common.Hash{}, fmt.Errorf("reading TEE %s's governance hash: MachineManager's storage isn't laid out as fce expects", tee)
+	}
+	if e := v[teeExtensionSlot].Big(); e.Cmp(id) != 0 {
+		return common.Hash{}, fmt.Errorf("TEE %s is a machine of extension %s, not %s", tee, e, id)
+	}
+	g := v[teeGovernanceSlot]
+	if g == (common.Hash{}) {
+		return common.Hash{}, fmt.Errorf("TEE %s registered with no governance hash, so no machine path list can name it", tee)
+	}
+	if _, err := ws.eg.GetTeeGovernanceThreshold(call, id, g); err != nil {
+		return common.Hash{}, fmt.Errorf("reading TEE %s's governance %s: %w", tee, g, err)
+	}
+	return g, nil
+}
+
+// signPaths signs machine path list pp as a governance signer, unless it is
+// signed already or by the account; it fails while the list needs other signers too.
+func (ws *walletSession) signPaths(ctx context.Context, id *big.Int, pp *record.PendingPaths) error {
+	call := ws.call(ctx)
+	nonce := *pp.Nonce
+	n := new(big.Int).SetUint64(nonce)
+	want := recordedPaths(pp)
+	list, err := ws.mpm.GetMachinePathList(call, id, n)
+	if err != nil {
+		return fmt.Errorf("reading machine path list %d: %w", nonce, err)
+	}
+	if err := ws.samePaths(nonce, list.Paths, want); err != nil {
+		return err
+	}
+	onChain, err := ws.mpm.GetMachinePathListMessageHash(call, id, n)
+	if err != nil {
+		return fmt.Errorf("reading machine path list %d: %w", nonce, err)
+	}
+	h, err := pathsHash(ws.c.ID.Uint64(), id, nonce, want, onChain)
+	if err != nil {
+		return fmt.Errorf("machine path list %d: %w; fce doesn't sign it", nonce, err)
+	}
+	if list.Signed {
+		stepOK("machine paths", "list %d signed (already)", nonce)
 		return nil
 	}
-	h, err := ws.mpm.GetMachinePathListMessageHash(call, id, n)
+	eth := accounts.TextHash(h[:])
+	if signedBy(list.Signatures, eth, ws.w.Address) {
+		stepOK("machine paths", "list %d signed by %s (already)", nonce, ws.w.Address)
+	} else {
+		sig, err := ws.w.SignHash(eth)
+		if err != nil {
+			return err
+		}
+		if _, err := ws.transactRecorded(ctx, "signing the machine path list", &pp.SignTx, ws.save, func(o *bind.TransactOpts) (*types.Transaction, error) {
+			return ws.mpm.SignMachinePathList(o, id, n, machinepathmanager.Signature{V: sig[64] + 27, R: [32]byte(sig[:32]), S: [32]byte(sig[32:64])})
+		}); err != nil {
+			return err
+		}
+		pp.SignTx = nil
+	}
+	signed, err := ws.mpm.IsMachinePathListSigned(call, id, n)
 	if err != nil {
-		return fmt.Errorf("reading machine path list %s: %w", n, err)
-	}
-	g, err := latestGovernance(ctx, ws.eg, id)
-	if err != nil {
-		return err
-	}
-	if g == nil || !slices.Contains(g.Signers, ws.w.Address) {
-		return fmt.Errorf("machine path list %s waits for the governance's signatures, over message hash %x, with signMachinePathList; %s is none of its signers", n, h, ws.w.Address)
-	}
-	sig, err := ws.w.SignHash(accounts.TextHash(h[:]))
-	if err != nil {
-		return err
-	}
-	err = ws.transact(ctx, "signing the machine path list", func(o *bind.TransactOpts) (*types.Transaction, error) {
-		return ws.mpm.SignMachinePathList(o, id, n, machinepathmanager.Signature{V: sig[64] + 27, R: [32]byte(sig[:32]), S: [32]byte(sig[32:64])})
-	})
-	if err != nil && !strings.Contains(err.Error(), "SignerAlreadySigned") {
-		return err
-	}
-	if signed, err = ws.mpm.IsMachinePathListSigned(call, id, n); err != nil {
-		return fmt.Errorf("reading machine path list %s: %w", n, err)
+		return fmt.Errorf("reading machine path list %d: %w", nonce, err)
 	}
 	if !signed {
-		return fmt.Errorf("machine path list %s, signed by %s, waits for more of the governance's signatures (threshold %d), over message hash %x, with signMachinePathList; then run this again", n, ws.w.Address, g.SignersThreshold, h)
+		return ws.unsigned(ctx, id, n, h)
 	}
-	stepOK("machine paths", "list %s signed by %s; active", n, ws.w.Address)
+	stepOK("machine paths", "list %d signed by %s", nonce, ws.w.Address)
 	return nil
+}
+
+// signedBy reports whether a signature of sigs over hash h is signer's.
+func signedBy(sigs []machinepathmanager.Signature, h []byte, signer common.Address) bool {
+	for _, s := range sigs {
+		if s.V != 27 && s.V != 28 {
+			continue
+		}
+		b := make([]byte, 0, crypto.SignatureLength)
+		b = append(append(append(b, s.R[:]...), s.S[:]...), s.V-27)
+		if pub, err := crypto.SigToPub(h, b); err == nil && crypto.PubkeyToAddress(*pub) == signer {
+			return true
+		}
+	}
+	return false
+}
+
+// governanceSignatures is how far a governance involved in a machine path list has signed it.
+type governanceSignatures struct {
+	hash             common.Hash
+	threshold, count uint64
+	counted          bool
+	safeApproved     bool
+}
+
+// unsigned is the error for list n, unsigned after the account's signature: each involved governance's signatures.
+func (ws *walletSession) unsigned(ctx context.Context, id, n *big.Int, h common.Hash) error {
+	call := ws.call(ctx)
+	list, err := ws.mpm.GetMachinePathList(call, id, n)
+	if err != nil {
+		return fmt.Errorf("reading machine path list %s: %w", n, err)
+	}
+	gs := make([]governanceSignatures, 0, len(list.InvolvedGovernanceHashes))
+	for _, g := range list.InvolvedGovernanceHashes {
+		s := governanceSignatures{hash: g}
+		if s.threshold, err = ws.eg.GetTeeGovernanceThreshold(call, id, g); err != nil {
+			return fmt.Errorf("reading governance %s: %w", s.hash, err)
+		}
+		if s.count, err = ws.mpm.GetMachinePathListSignatureCount(call, id, n, g); err != nil {
+			return fmt.Errorf("reading machine path list %s: %w", n, err)
+		}
+		if s.counted, err = ws.eg.IsTeeGovernanceSigner(call, id, g, ws.w.Address); err != nil {
+			return fmt.Errorf("reading governance %s's signers: %w", s.hash, err)
+		}
+		if s.safeApproved, err = ws.mpm.IsMachinePathListSafeApproved(call, id, n, g); err != nil {
+			return fmt.Errorf("reading machine path list %s: %w", n, err)
+		}
+		gs = append(gs, s)
+	}
+	return unsignedError(n.Uint64(), h, ws.w.Address, gs)
+}
+
+func unsignedError(nonce uint64, h common.Hash, account common.Address, gs []governanceSignatures) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "machine path list %d waits for more signatures, with signMachinePathList over message hash %s; then run this again:", nonce, h)
+	for _, g := range gs {
+		fmt.Fprintf(&b, "\n      governance %s: %d of %d signatures", g.hash, g.count, g.threshold)
+		switch {
+		case g.safeApproved:
+			b.WriteString(", approved by its Safe")
+		case g.counted:
+			fmt.Fprintf(&b, ", %s's counted", account)
+		default:
+			fmt.Fprintf(&b, ", %s isn't its signer", account)
+		}
+	}
+	return errors.New(b.String())
 }
 
 // waitPaths waits until each machine's node has machine path list nonce, which its proxy forwards once it sees it signed.
@@ -343,12 +662,21 @@ func (ws *walletSession) waitPaths(ctx context.Context, nonce uint64, timeout ti
 	return nil
 }
 
-// pruneRestores forgets the pending restores that can no longer finish: a TEE of theirs is no longer in production.
+// pruneRestores forgets the pending restores that are done, their destination
+// holding the key, or can no longer finish, a TEE of theirs no longer in production.
 func (ws *walletSession) pruneRestores(ctx context.Context) error {
 	p := ws.rec.WalletProject
 	call := ws.call(ctx)
 	var kept []record.PendingRestore
 	for _, r := range p.Restores {
+		holders, err := ws.wkm.GetWalletKeyTeeIds(call, r.Wallet, r.KeyID)
+		if err != nil {
+			return fmt.Errorf("reading key %d's holders: %w", r.KeyID, err)
+		}
+		if slices.Contains(holders, r.To) {
+			fmt.Printf("      forgetting wallet %s's key %d from TEE %s to TEE %s: TEE %s holds it\n", r.Wallet, r.KeyID, r.From, r.To, r.To)
+			continue
+		}
 		gone := ""
 		for _, t := range []common.Address{r.From, r.To} {
 			s, err := ws.mm.GetTeeMachineStatus(call, t)
@@ -421,7 +749,7 @@ func (ws *walletSession) restoreKey(ctx context.Context, walletID common.Hash, k
 	if proof.TeeId != to.tee || common.Hash(proof.WalletId) != walletID || proof.KeyId != keyID || !proof.Restored {
 		return fmt.Errorf("the key's proof is for TEE %s's wallet %x key %d (restored %t), not this restore", proof.TeeId, proof.WalletId, proof.KeyId, proof.Restored)
 	}
-	if err := ws.transact(ctx, "confirming the restored key", func(o *bind.TransactOpts) (*types.Transaction, error) {
+	if _, err := ws.transactRecorded(ctx, "confirming the restored key", &r.ConfirmTx, ws.save, func(o *bind.TransactOpts) (*types.Transaction, error) {
 		return ws.wkm.ConfirmKey(o, proof, sig)
 	}); err != nil {
 		return err
@@ -483,24 +811,26 @@ func (ws *walletSession) backup(ctx context.Context, r *record.PendingRestore, f
 	return id, nil
 }
 
-// directRestore has TEE r.To restore the backup id, paying KEY_DIRECT_RESTORE's fee, unless r has asked already.
+// directRestore has TEE r.To restore the backup id, paying KEY_DIRECT_RESTORE's
+// fee, unless r has asked already; a recorded transaction is resumed first.
 func (ws *walletSession) directRestore(ctx context.Context, r *record.PendingRestore, to machineTarget, id walletbackupmanager.IWalletBackupManagerBackupId) error {
 	if r.RestoreInstruction != nil {
 		stepOK("restore", "key %d on TEE %s (asked already); instruction %s", r.KeyID, to.tee, *r.RestoreInstruction)
 		return nil
 	}
-	epoch, err := ws.rewardEpoch(ctx)
-	if err != nil {
-		return err
-	}
-	if uint64(id.RewardEpochId)+1 < epoch {
-		return fmt.Errorf("%w: reward epoch %d, now %d", errStaleBackup, id.RewardEpochId, epoch)
-	}
-	fee, err := ws.fees.CalculateFeeByTeeIds(ws.call(ctx), op.Wallet.Hash(), op.KeyDirectRestore.Hash(), []common.Address{r.To})
-	if err != nil {
-		return fmt.Errorf("reading the fee of %s %s: %w", op.Wallet, op.KeyDirectRestore, err)
-	}
+	var fee *big.Int
 	rc, err := ws.transactRecorded(ctx, "restoring the key", &r.RestoreTx, ws.save, func(o *bind.TransactOpts) (*types.Transaction, error) {
+		// only before a fresh send: a sent one may have used the backup while it was current
+		epoch, err := ws.rewardEpoch(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if uint64(id.RewardEpochId)+1 < epoch {
+			return nil, fmt.Errorf("%w: reward epoch %d, now %d", errStaleBackup, id.RewardEpochId, epoch)
+		}
+		if fee, err = ws.fees.CalculateFeeByTeeIds(ws.call(ctx), op.Wallet.Hash(), op.KeyDirectRestore.Hash(), []common.Address{r.To}); err != nil {
+			return nil, fmt.Errorf("reading the fee of %s %s: %w", op.Wallet, op.KeyDirectRestore, err)
+		}
 		o.Value = fee
 		return ws.wbm.DirectRestore(o, r.To, id, *r.BackupInstruction, ws.w.Address)
 	})
@@ -519,7 +849,11 @@ func (ws *walletSession) directRestore(ctx context.Context, r *record.PendingRes
 	if err := ws.save(); err != nil {
 		return err
 	}
-	stepOK("restore", "key %d on TEE %s, fee %s wei; instruction %s", r.KeyID, to.tee, fee, *r.RestoreInstruction)
+	if fee == nil {
+		stepOK("restore", "key %d on TEE %s (sent already); instruction %s", r.KeyID, to.tee, *r.RestoreInstruction)
+	} else {
+		stepOK("restore", "key %d on TEE %s, fee %s wei; instruction %s", r.KeyID, to.tee, fee, *r.RestoreInstruction)
+	}
 	return nil
 }
 

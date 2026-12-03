@@ -53,9 +53,9 @@ fce run (-chain name | -rpc url) (-account name | -keystore file) [-password-fil
 fce stop (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-name name] dir
 fce send (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-value wei] [-timeout duration] dir (signature [args...] | calldata)
 fce direct (-chain name | -rpc url) [-name name] [-timeout duration] dir opType opCommand [message]
-fce wallet (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-tee address | -name name] [-proxy url] [-timeout duration] dir
+fce wallet (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-tee address | -name name] [-proxy url] [-timeout duration] [-retry] dir
 fce wallet create (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] dir
-fce wallet add-key (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-tee address | -name name] [-proxy url] [-timeout duration] dir
+fce wallet add-key (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-tee address | -name name] [-proxy url] [-timeout duration] [-retry] dir
 fce wallet enable (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-wallet id] [-threshold n] dir
 fce wallet restore (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] -from tee -to tee [-wallet id] [-key n] [-timeout duration] dir
 fce version
@@ -301,17 +301,26 @@ fce wallet enable -chain coston2 -account <name> [-threshold n] ./examples/walle
 ```
 
 1. `create` lets the account own the extension's wallet projects and the extension use `EVM` keys, two calls only the extension's owner may make; creates the extension's wallet project, once; then a wallet in it, sets the account as its admin, confirms it and closes its initialization.
+   Run again, it resumes the wallet being set up; once that one is enabled, it creates another.
 2. `add-key` has a machine generate a key, paying the `F_WALLET` `KEY_GENERATE` fee, waits for the machine's result, checks the TEE's signature over the key's proof, and confirms the key with it.
    The machine is the one `fce run -detach` started, or any machine of the extension in production that `-tee` names, run by hand or by another operator; fce reads its proxy's URL from the chain, and `-proxy` overrides it.
    Run it once per key, each on its own machine.
 3. `enable` sets the multisig threshold, 1 unless `-threshold` says otherwise, and enables the wallet, which then takes no more keys.
 
 `add-key` and `enable` work on the wallet `create` is setting up, or the one `-wallet` names.
-`fce wallet` alone runs all three for one key, on fce run's machine or `-tee`'s.
-Each step is skipped when done, so run a command again after a failure.
+`fce wallet` alone runs all three for one key, on fce run's machine or `-tee`'s, for the project's first wallet.
+Each step is skipped when done, so run a command again after a failure: a rerun finishes what is left.
+If `fce wallet` alone finds the wallet it was setting up enabled already, by an earlier run cut short or outside fce, it shows it, forgets it and stops; with no wallet in progress, it stops if the project has an enabled wallet, so a rerun never pays for a second; `fce wallet create` starts another.
+
+A key the machine failed to generate, with a result the TEE signed, is forgotten, and a rerun asks for a new one, paying the fee again.
+If the machine's proxy says the data providers declined the instruction instead, fce keeps the key, since that answer carries no TEE signature and a proxy can fake it; `-retry` gives it up and asks for a new one, paying the fee again.
+A key whose machine is suspended or paused is kept for a later run, as the machine may return to production; one whose machine is banned is forgotten.
 
 The chain keeps the wallets, their keys and the machines holding each key, and `fce status` shows them, each holder with its machine's status.
 The deployment record keeps the wallet project and only what fce sent and hasn't finished: the wallet being set up and the keys asked for, so a rerun resumes them.
+A transaction whose result is only in its receipt, such as the one creating a wallet or asking for a key, is recorded there, signed, before fce sends it: a rerun waits for it, or sends the same one again, never a second; fce checks the chain before sending any other.
+fce waits for each transaction up to `-timeout`, 5 minutes for `create` and `enable`; run the command again to keep waiting.
+A wallet command holds the record's lock until it ends, and fails at once if another fce holds it.
 
 A key lives only in the memory of the machines holding it, and an enabled wallet takes no more keys: once every holder is gone, the key is lost, and a contract that names the wallet for good needs a new deployment.
 A wallet on fce run's machine lasts as long as that machine, unless its keys are copied to another first.
@@ -328,14 +337,19 @@ fce wallet restore -chain coston2 -account <name> -from default -to b ./examples
 It copies every key of the wallet `-from` holds and `-to` doesn't, or the one `-key` names; the wallet is the project's only one, or the one `-wallet` names.
 
 1. The machine path list: the extension's active list must allow `-from` → `-to`.
-   If it doesn't, fce makes a new one of the active list's paths and that pair, finalizes it, and signs it, if the account is one of the governance's signers; with a threshold above 1, the other signers then call `signMachinePathList`, and fce waits for them.
+   If it doesn't, fce makes a new one of the active list's paths and that pair, finalizes it, and signs it.
+   The list counts only signatures of signers of the governances its machines registered with: before it sends anything, fce refuses unless the account is a signer of one of them, and names those it isn't a signer of.
+   fce keeps the paths it adds in the deployment record, and finalizes and signs the list only while it holds exactly those, over a message hash fce computes itself and checks against the chain's.
+   If someone else changed the list, fce leaves it unsigned and forgets it: run `fce wallet restore` again to make a new one.
+   If the list needs more signatures, with a threshold above 1 or a governance the account isn't a signer of, fce exits listing each governance's signatures and threshold: its other signers call `signMachinePathList`, then run `fce wallet restore` again.
    Then it waits until both machines' nodes have the list, which their proxies forward from the chain.
 2. `directBackup`, paying the `KEY_DIRECT_BACKUP` fee: the source encrypts the key to the destination's TEE key and signs it; fce checks that signature.
 3. `directRestore`, paying the `KEY_DIRECT_RESTORE` fee: the data providers fetch the backup from the source's proxy and hand it to the destination, which decrypts and keeps the key.
    The backup must be from the current or the previous reward epoch; an older one is made again.
 4. `confirmKey` with the destination's signed proof, so instructions for the key reach it too.
 
-Each step is kept in the deployment record until done, so a rerun resumes it; `fce status` shows the active list.
+Each step is kept in the deployment record until done, its transactions included, so a rerun resumes it and waits for a transaction still pending rather than sending it again; `fce status` shows the active list.
+The record forgets a key's restore once its destination holds the key.
 Restoring a key from the data providers' backup, when no machine holds it any more, comes later.
 
 A test machine, such as fce run's, has no TEE, and its operator can read its memory, the wallet key included: use a wallet with a key on one for tests only, never for funds or secrets of value.

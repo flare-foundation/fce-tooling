@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 )
 
 // Dir is the directory, in an extension's directory, that holds its records.
@@ -35,13 +36,26 @@ type Record struct {
 	WalletProject *WalletProject `json:"walletProject,omitempty"`
 	// MachinePaths is the machine path list fce wallet restore is making, until it is signed.
 	MachinePaths *PendingPaths `json:"machinePaths,omitempty"`
+	// SignedTxs are the signed bytes, by hash, of the recorded transactions above whose result
+	// is only in their receipt: saved before they are sent and kept until mined, so a rerun
+	// sends the same one again rather than a second.
+	SignedTxs map[common.Hash]hexutil.Bytes `json:"signedTxs,omitempty"`
 }
 
-// PendingPaths is a machine path list being made: createNewMachinePathList's transaction,
-// recorded before it is mined, then the list's nonce its receipt names.
+// PendingPaths is a machine path list being made: the paths fce means it to hold,
+// createNewMachinePathList's transaction, recorded before it is mined, then the list's
+// nonce its receipt names, and the transactions that add its paths, finalize and sign it.
 type PendingPaths struct {
-	CreateTx *common.Hash `json:"createTx,omitempty"`
-	Nonce    *uint64      `json:"nonce,omitempty"`
+	// Paths are the active list's paths, then the pair to restore between, in the order fce adds them.
+	Paths []struct {
+		SourceTeeIds      []common.Address `json:"sourceTeeIds"`
+		DestinationTeeIds []common.Address `json:"destinationTeeIds"`
+	} `json:"paths,omitempty"`
+	CreateTx   *common.Hash `json:"createTx,omitempty"`
+	Nonce      *uint64      `json:"nonce,omitempty"`
+	AddTx      *common.Hash `json:"addTx,omitempty"`
+	FinalizeTx *common.Hash `json:"finalizeTx,omitempty"`
+	SignTx     *common.Hash `json:"signTx,omitempty"`
 }
 
 // Version is a code hash the extension allows, by ExtensionManager.addTeeVersion.
@@ -83,7 +97,7 @@ type WalletProject struct {
 
 // PendingRestore is a key being copied from one TEE to another: directBackup's transaction
 // and the KEY_DIRECT_BACKUP instruction its receipt names, then directRestore's and its
-// KEY_DIRECT_RESTORE instruction.
+// KEY_DIRECT_RESTORE instruction, then confirmKey's transaction.
 type PendingRestore struct {
 	Wallet             common.Hash    `json:"wallet"`
 	KeyID              uint64         `json:"keyId"`
@@ -93,6 +107,7 @@ type PendingRestore struct {
 	BackupInstruction  *common.Hash   `json:"backupInstruction,omitempty"`
 	RestoreTx          *common.Hash   `json:"restoreTx,omitempty"`
 	RestoreInstruction *common.Hash   `json:"restoreInstruction,omitempty"`
+	ConfirmTx          *common.Hash   `json:"confirmTx,omitempty"`
 }
 
 // PendingKey is a key a TEE was asked to generate: addKey's transaction, recorded before it is

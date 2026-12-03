@@ -8,18 +8,19 @@ import (
 	"io"
 	"math/big"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	teetypes "github.com/flare-foundation/fcc-node/pkg/types"
 	"github.com/flare-foundation/fce-tooling/internal/chain"
 	"github.com/flare-foundation/fce-tooling/internal/machine"
 	"github.com/flare-foundation/fce-tooling/internal/record"
@@ -51,14 +52,18 @@ const (
 	signingAlgoECDSA = "keccak256-secp256k1-ecdsa"
 )
 
-// The subcommands of fce wallet; without one, it runs all three for one key.
+// The subcommands of fce wallet; without one, it runs create, add-key and enable for one key.
 var walletSubs = []string{"create", "add-key", "enable", "restore"}
 
 type walletOpts struct {
 	wallet, tee, proxy, name, from, to, key string
 	timeout                                 time.Duration
 	threshold                               uint64
+	retry                                   bool
 }
+
+// txTimeout is how long a wallet command waits for each transaction without -timeout.
+const txTimeout = 5 * time.Minute
 
 func walletCmd(ctx context.Context, args []string) int {
 	sub := ""
@@ -80,7 +85,8 @@ func walletCmd(ctx context.Context, args []string) int {
 		if sub == "" || sub == "add-key" {
 			fs.StringVar(&o.tee, "tee", "", "the TEE that generates the key, a machine of the extension in production; fce run's if unset")
 			fs.StringVar(&o.proxy, "proxy", "", "the machine's proxy URL, in place of the one on chain")
-			fs.DurationVar(&o.timeout, "timeout", 5*time.Minute, "how long to wait for the machine to generate the key")
+			fs.DurationVar(&o.timeout, "timeout", 5*time.Minute, "how long to wait for the machine to generate the key, and for each transaction")
+			fs.BoolVar(&o.retry, "retry", false, "give up the key asked of the TEE and not confirmed, and ask for a new one, paying the fee again")
 		}
 		if sub == "enable" {
 			fs.Uint64Var(&o.threshold, "threshold", 1, "how many of the wallet's keys a signature needs")
@@ -97,8 +103,34 @@ func walletCmd(ctx context.Context, args []string) int {
 		if err := s.setName(o.name); err != nil {
 			return err
 		}
+		l, err := s.lock()
+		if err != nil {
+			return err
+		}
+		defer l.Close() //nolint:errcheck // the process ends soon after
 		return s.wallet(ctx, sub, o)
 	})
+}
+
+// lock takes the record's lock for the rest of the session, then reads the
+// record again: another fce may have changed it since the session read it.
+func (s *session) lock() (*record.Lock, error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return nil, err
+	}
+	l, err := record.TryLock(filepath.Join(cache, "fce", "locks"), s.path)
+	if errors.Is(err, record.ErrLocked) {
+		return nil, fmt.Errorf("another fce is working on %s (%w): let it finish, then run this again", s.relPath(), err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if s.rec, err = record.Load(s.path); err != nil {
+		l.Close() //nolint:errcheck,gosec // failing already
+		return nil, err
+	}
+	return l, nil
 }
 
 // walletSession is a wallet command's contracts, on the session's chain.
@@ -115,10 +147,12 @@ type walletSession struct {
 	eg   *extensiongovernance.ExtensionGovernance
 	fees *operationfees.OperationFeesCaller
 	abis []*abi.ABI
+	// txTimeout bounds the wait for each transaction
+	txTimeout time.Duration
 }
 
 func (s *session) walletContracts() (*walletSession, error) {
-	ws := &walletSession{session: s}
+	ws := &walletSession{session: s, txTimeout: txTimeout}
 	var err error
 	m, c := s.c.Manager, s.c.Client
 	if ws.em, err = extensionmanager.NewExtensionManager(m, c); err != nil {
@@ -185,6 +219,9 @@ func (s *session) wallet(ctx context.Context, sub string, o walletOpts) error {
 	if err != nil {
 		return err
 	}
+	if o.timeout > 0 {
+		ws.txTimeout = o.timeout
+	}
 	keyType, err := chain.Bytes32(keyTypeEVM)
 	if err != nil {
 		return err
@@ -195,7 +232,7 @@ func (s *session) wallet(ctx context.Context, sub string, o walletOpts) error {
 	}
 	switch sub {
 	case "create":
-		walletID, err := ws.setup(ctx, id, keyType, algo)
+		walletID, err := ws.setup(ctx, id, keyType, algo, true)
 		if err != nil {
 			return err
 		}
@@ -210,7 +247,7 @@ func (s *session) wallet(ctx context.Context, sub string, o walletOpts) error {
 		if err != nil {
 			return err
 		}
-		if err := ws.key(ctx, walletID, m, o.timeout); err != nil {
+		if err := ws.key(ctx, walletID, m, o.timeout, o.retry); err != nil {
 			return err
 		}
 		return ws.describe(ctx, os.Stdout, walletID, "")
@@ -234,12 +271,15 @@ func (s *session) wallet(ctx context.Context, sub string, o walletOpts) error {
 		}
 		return ws.restore(ctx, id, walletFlag, key, o)
 	}
+	if done, err := ws.finished(ctx); done || err != nil {
+		return err
+	}
 	// the machine first: without one, nothing is worth sending
 	m, err := ws.machine(ctx, id, teeFlag, o.proxy)
 	if err != nil {
 		return err
 	}
-	walletID, err := ws.setup(ctx, id, keyType, algo)
+	walletID, err := ws.setup(ctx, id, keyType, algo, false)
 	if err != nil {
 		return err
 	}
@@ -249,7 +289,7 @@ func (s *session) wallet(ctx context.Context, sub string, o walletOpts) error {
 	}
 	if len(info.KeyIds) > 0 {
 		stepOK("key", "%d confirmed already", len(info.KeyIds))
-	} else if err := ws.key(ctx, walletID, m, o.timeout); err != nil {
+	} else if err := ws.key(ctx, walletID, m, o.timeout, o.retry); err != nil {
 		return err
 	}
 	if err := ws.enable(ctx, walletID, 1); err != nil {
@@ -262,6 +302,64 @@ func (s *session) wallet(ctx context.Context, sub string, o walletOpts) error {
 		fmt.Println("its key lives as long as fce run's machine, unless fce wallet restore copies it to another first")
 	}
 	return nil
+}
+
+// finished reports whether fce wallet has nothing left to do: the wallet it
+// was setting up is enabled, by an earlier run that stopped before the record
+// forgot it, or outside fce, and is described and forgotten; or, with none in
+// progress, the project has an enabled wallet already. So a rerun never pays
+// for a second wallet.
+func (ws *walletSession) finished(ctx context.Context) (bool, error) {
+	p := ws.rec.WalletProject
+	if p == nil {
+		return false, nil
+	}
+	if p.Wallet == nil {
+		return ws.enabledBefore(ctx)
+	}
+	w := *p.Wallet
+	status, err := ws.wm.GetWalletStatus(ws.call(ctx), w)
+	if err != nil {
+		return false, fmt.Errorf("reading wallet %s's status: %w", w, err)
+	}
+	if status != walletProduction {
+		return false, nil
+	}
+	if err := ws.describe(ctx, os.Stdout, w, ""); err != nil {
+		return false, err
+	}
+	if err := ws.forget(w); err != nil {
+		return false, err
+	}
+	fmt.Printf("wallet %s is enabled already, so the record forgets it; fce wallet create starts another\n", w)
+	return true, nil
+}
+
+// enabledBefore describes the project's first enabled wallet, if any.
+func (ws *walletSession) enabledBefore(ctx context.Context) (bool, error) {
+	p := ws.rec.WalletProject
+	if p.ID == nil {
+		return false, nil
+	}
+	ids, err := ws.wm.GetProjectWalletIds(ws.call(ctx), *p.ID)
+	if err != nil {
+		return false, fmt.Errorf("reading the project's wallets: %w", err)
+	}
+	for _, w := range ids {
+		status, err := ws.wm.GetWalletStatus(ws.call(ctx), w)
+		if err != nil {
+			return false, fmt.Errorf("reading wallet %s's status: %w", common.Hash(w), err)
+		}
+		if status != walletProduction {
+			continue
+		}
+		if err := ws.describe(ctx, os.Stdout, w, ""); err != nil {
+			return false, err
+		}
+		fmt.Printf("the project has wallet %s enabled already; fce wallet create starts another, fce wallet add-key adds a key\n", common.Hash(w))
+		return true, nil
+	}
+	return false, nil
 }
 
 // parseID is the 32-byte id in flag name's value v; nil if v is empty.
@@ -315,7 +413,7 @@ func (ws *walletSession) machine(ctx context.Context, id *big.Int, tee *common.A
 		st = s
 		t = machineTarget{tee: *state.TeeID, proxyID: *state.ProxyID, url: state.URL, run: true}
 	} else {
-		if ws.name != "" {
+		if ws.name != "" || ws.pinned {
 			return t, errors.New("-tee and -name both name the machine: give one")
 		}
 		ext, err := ws.mm.GetExtensionId(call, *tee)
@@ -370,7 +468,8 @@ func machineStatus(s uint8) string {
 
 // setup takes a wallet as far as keys: the extension's wallet enablement, its
 // project, then the wallet in progress or a new one, its admin and initialization.
-func (ws *walletSession) setup(ctx context.Context, id *big.Int, keyType, algo [32]byte) (common.Hash, error) {
+// Unless another, a recorded wallet enabled already fails it.
+func (ws *walletSession) setup(ctx context.Context, id *big.Int, keyType, algo [32]byte, another bool) (common.Hash, error) {
 	if err := ws.enablement(ctx, id, keyType, algo); err != nil {
 		return common.Hash{}, err
 	}
@@ -378,7 +477,7 @@ func (ws *walletSession) setup(ctx context.Context, id *big.Int, keyType, algo [
 	if err != nil {
 		return common.Hash{}, err
 	}
-	walletID, err := ws.create(ctx, projectID)
+	walletID, err := ws.create(ctx, projectID, another)
 	if err != nil {
 		return common.Hash{}, err
 	}
@@ -429,49 +528,49 @@ func (ws *walletSession) transact(ctx context.Context, what string, f func(*bind
 	if err != nil {
 		return fmt.Errorf("%s: %w", what, chain.Explain(err, ws.abis...))
 	}
-	if _, err := ws.c.Wait(ctx, tx.Hash()); err != nil {
+	if _, err := ws.wait(ctx, tx.Hash()); errors.Is(err, errNotMined) {
+		return fmt.Errorf("%s: %w; once it is, run this again", what, err)
+	} else if err != nil {
 		return fmt.Errorf("%s: %w", what, err)
 	}
 	return nil
 }
 
-// transactRecorded is transact for a transaction whose result is only in its
-// receipt: *tx records it, saved before it is mined, so a later run finds it;
-// a dropped or reverted one is forgotten, and sent again.
-func (ws *walletSession) transactRecorded(ctx context.Context, what string, tx **common.Hash, save func() error, f func(*bind.TransactOpts) (*types.Transaction, error)) (*types.Receipt, error) {
-	if *tx != nil {
-		if _, _, err := ws.c.Client.TransactionByHash(ctx, **tx); errors.Is(err, ethereum.NotFound) {
-			*tx = nil
-		} else if err != nil {
-			return nil, err
-		}
+// wait waits for transaction tx, failing with errNotMined after ws.txTimeout.
+func (ws *walletSession) wait(ctx context.Context, tx common.Hash) (*types.Receipt, error) {
+	wctx, cancel := context.WithTimeout(ctx, ws.txTimeout)
+	defer cancel()
+	r, err := ws.c.Wait(wctx, tx)
+	if err != nil && ctx.Err() == nil && wctx.Err() != nil {
+		return nil, fmt.Errorf("transaction %s %w after %s", tx, errNotMined, ws.txTimeout)
 	}
-	if *tx == nil {
+	return r, err
+}
+
+// transactRecorded is transact for a transaction whose result is only in its
+// receipt: *tx records it, saved before it is sent, so a later run finds it,
+// with its signed bytes until it is mined, so a later run sends the same again
+// rather than a second; a reverted one is forgotten, and a new one sent.
+func (ws *walletSession) transactRecorded(ctx context.Context, what string, tx **common.Hash, save func() error, f func(*bind.TransactOpts) (*types.Transaction, error)) (*types.Receipt, error) {
+	r := recorder{
+		b: ws.c.Client, signer: types.LatestSignerForChainID(ws.c.ID), from: ws.w.Address,
+		rec: ws.rec, save: save, wait: ws.wait, path: ws.relPath(),
+	}
+	return r.send(ctx, what, tx, func(nonce *uint64) (*types.Transaction, error) {
 		opts, err := ws.w.Opts(ctx, ws.c)
 		if err != nil {
 			return nil, err
 		}
+		opts.NoSend = true
+		if nonce != nil {
+			opts.Nonce = new(big.Int).SetUint64(*nonce)
+		}
 		t, err := f(opts)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", what, chain.Explain(err, ws.abis...))
+			return nil, chain.Explain(err, ws.abis...)
 		}
-		h := t.Hash()
-		*tx = &h
-		if err := save(); err != nil {
-			return nil, err
-		}
-	}
-	r, err := ws.c.Wait(ctx, **tx)
-	if errors.Is(err, chain.ErrReverted) {
-		*tx = nil
-		if serr := save(); serr != nil {
-			return nil, serr
-		}
-	}
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", what, err)
-	}
-	return r, nil
+		return t, nil
+	})
 }
 
 // enablement lets the signer own wallet projects of the extension, with keys
@@ -578,8 +677,9 @@ func (ws *walletSession) project(ctx context.Context, id *big.Int, keyType, algo
 	return common.Hash{}, fmt.Errorf("creating the wallet project: transaction %s has no ProjectCreated event", *p.CreateTx)
 }
 
-// create is the wallet in progress, or a new one, kept in the record until it is enabled.
-func (ws *walletSession) create(ctx context.Context, projectID common.Hash) (common.Hash, error) {
+// create is the wallet in progress, or a new one, kept in the record until it is
+// enabled; a recorded wallet enabled already is forgotten if another, else fails.
+func (ws *walletSession) create(ctx context.Context, projectID common.Hash, another bool) (common.Hash, error) {
 	p := ws.rec.WalletProject
 	if p.Wallet != nil {
 		status, err := ws.wm.GetWalletStatus(ws.call(ctx), *p.Wallet)
@@ -590,7 +690,9 @@ func (ws *walletSession) create(ctx context.Context, projectID common.Hash) (com
 			stepOK("wallet", "%s (being set up)", *p.Wallet)
 			return *p.Wallet, nil
 		}
-		// enabled outside fce: done with it
+		if !another {
+			return common.Hash{}, fmt.Errorf("wallet %s is enabled already; fce wallet create starts another", *p.Wallet)
+		}
 		p.Wallet = nil
 		if err := ws.save(); err != nil {
 			return common.Hash{}, err
@@ -669,8 +771,9 @@ func (ws *walletSession) initialize(ctx context.Context, walletID common.Hash) e
 	return nil
 }
 
-// key has machine m generate a key of the wallet and confirms it, unless m holds one already.
-func (ws *walletSession) key(ctx context.Context, walletID common.Hash, m machineTarget, timeout time.Duration) error {
+// key has machine m generate a key of the wallet and confirms it, unless m holds
+// one already; retry gives up the key asked of m before, if any, for a new one.
+func (ws *walletSession) key(ctx context.Context, walletID common.Hash, m machineTarget, timeout time.Duration, retry bool) error {
 	call := ws.call(ctx)
 	status, err := ws.wm.GetWalletStatus(call, walletID)
 	if err != nil {
@@ -686,6 +789,15 @@ func (ws *walletSession) key(ctx context.Context, walletID common.Hash, m machin
 	if err := ws.prune(ctx); err != nil {
 		return err
 	}
+	p := ws.rec.WalletProject
+	match := func(k record.PendingKey) bool { return k.Wallet == walletID && k.TEE == m.tee }
+	drop := func() error {
+		n := len(p.Keys)
+		if p.Keys = slices.DeleteFunc(p.Keys, match); len(p.Keys) == n {
+			return nil
+		}
+		return ws.save()
+	}
 	info, err := ws.wkm.GetWalletKeysInfo(call, walletID)
 	if err != nil {
 		return fmt.Errorf("reading the wallet's keys: %w", err)
@@ -697,11 +809,22 @@ func (ws *walletSession) key(ctx context.Context, walletID common.Hash, m machin
 		}
 		if slices.Contains(holders, m.tee) {
 			stepOK("key", "%d, held by TEE %s (confirmed already)", k, m.tee)
-			return nil
+			return drop()
 		}
 	}
-	p := ws.rec.WalletProject
-	i := slices.IndexFunc(p.Keys, func(k record.PendingKey) bool { return k.Wallet == walletID && k.TEE == m.tee })
+	i := slices.IndexFunc(p.Keys, match)
+	if retry && i >= 0 {
+		// an addKey not yet mined would make a second key: finish it first
+		if k := p.Keys[i]; k.KeyID != nil && k.Instruction != nil {
+			fmt.Printf("      -retry: giving up key %d on TEE %s\n", *k.KeyID, m.tee)
+			if err := drop(); err != nil {
+				return err
+			}
+			i = -1
+		} else {
+			fmt.Printf("      -retry: TEE %s's addKey isn't through yet; finishing it\n", m.tee)
+		}
+	}
 	if i < 0 {
 		p.Keys = append(p.Keys, record.PendingKey{Wallet: walletID, TEE: m.tee})
 		i = len(p.Keys) - 1
@@ -710,15 +833,21 @@ func (ws *walletSession) key(ctx context.Context, walletID common.Hash, m machin
 	if err != nil {
 		return err
 	}
-	if err := ws.confirm(ctx, m, walletID, keyID, instruction, timeout); err != nil {
+	err = ws.confirm(ctx, m, walletID, keyID, instruction, timeout)
+	if _, ok := errors.AsType[signedFailureError](err); ok {
+		if derr := drop(); derr != nil {
+			return derr
+		}
+	}
+	if err != nil {
 		return err
 	}
-	p.Keys = slices.DeleteFunc(p.Keys, func(k record.PendingKey) bool { return k.Wallet == walletID && k.TEE == m.tee })
-	return ws.save()
+	return drop()
 }
 
 // prune forgets the pending keys that can no longer be confirmed: their wallet
-// is no longer initialized, or their TEE no longer in production.
+// is no longer initialized, or their TEE is banned. A TEE suspended or paused
+// may return to production, so its key is kept for a later run.
 func (ws *walletSession) prune(ctx context.Context) error {
 	p := ws.rec.WalletProject
 	call := ws.call(ctx)
@@ -735,8 +864,11 @@ func (ws *walletSession) prune(ctx context.Context) error {
 		switch {
 		case status != walletInitialized:
 			fmt.Printf("      forgetting wallet %s's key on TEE %s: the wallet takes no more keys\n", k.Wallet, k.TEE)
+		case tee == statusBanned:
+			fmt.Printf("      forgetting wallet %s's key on TEE %s: the TEE is banned, so its key can't be confirmed\n", k.Wallet, k.TEE)
 		case tee != statusProduction:
-			fmt.Printf("      forgetting wallet %s's key on TEE %s: the TEE is %s, so its key can't be confirmed\n", k.Wallet, k.TEE, machineStatus(tee))
+			fmt.Printf("      keeping wallet %s's key on TEE %s for later: the TEE is %s, and may return to production\n", k.Wallet, k.TEE, machineStatus(tee))
+			kept = append(kept, k)
 		default:
 			kept = append(kept, k)
 		}
@@ -791,9 +923,16 @@ func (ws *walletSession) addKey(ctx context.Context, k *record.PendingKey, walle
 	return *keyID, *instruction, nil
 }
 
+// signedFailureError is a KEY_GENERATE result the TEE signed and failed: final,
+// unlike fcc-proxy's unsigned decline, which a proxy can fake.
+type signedFailureError struct{ error }
+
 // confirm waits for machine m's KEY_GENERATE result and confirms the key with its proof.
 func (ws *walletSession) confirm(ctx context.Context, m machineTarget, walletID common.Hash, keyID uint64, instruction common.Hash, timeout time.Duration) error {
 	res, err := ws.result(ctx, m, instruction, op.KeyGenerate, timeout)
+	if errors.Is(err, errInstructionFailed) {
+		res, err = ws.keyFailed(ctx, m, instruction, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -811,6 +950,24 @@ func (ws *walletSession) confirm(ctx context.Context, m machineTarget, walletID 
 	}
 	stepOK("key confirmed", "%d, held by TEE %s", keyID, m.tee)
 	return nil
+}
+
+// keyFailed sorts out a failed KEY_GENERATE by its result: a signedFailureError
+// if the TEE signed it; the TEE's success if it replaced fcc-proxy's decline.
+func (ws *walletSession) keyFailed(ctx context.Context, m machineTarget, instruction common.Hash, failed error) (*teetypes.ActionResponse, error) {
+	const kept = "%w\n%s, so fce keeps the key: run this again, or with -retry to give it up and ask for a new one, paying the fee again"
+	r, err := machine.New(m.url, 30*time.Second).Result(ctx, instruction, teetypes.Threshold)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf(kept, failed, "the result can't be read again to check who signed it")
+	case machine.Declined(r):
+		return nil, fmt.Errorf(kept, failed, "the decline is fcc-proxy's, unsigned")
+	case machine.Verify(r, ws.c.ID.Uint64(), m.tee, m.proxyID) != nil:
+		return nil, fmt.Errorf(kept, failed, "the result isn't the TEE's")
+	case r.Result.Status == 1:
+		return r, nil
+	}
+	return nil, signedFailureError{fmt.Errorf("%w\nthe TEE signed the failure, so fce forgets the key; run this again to ask for a new one, paying the fee again", failed)}
 }
 
 // enable sets the wallet's multisig threshold and takes it to production; the
@@ -886,9 +1043,9 @@ func (ws *walletSession) describe(ctx context.Context, w io.Writer, walletID com
 		if err != nil {
 			return fmt.Errorf("reading key %d: %w", k, err)
 		}
-		addr, err := keyAddress(pub)
-		if err != nil {
-			return err
+		key := fmt.Sprintf("public key %#x", pub)
+		if addr, err := keyAddress(pub); err == nil {
+			key = fmt.Sprintf("address %s, %s", addr, key)
 		}
 		holders, err := ws.wkm.GetWalletKeyTeeIds(call, walletID, k)
 		if err != nil {
@@ -905,7 +1062,7 @@ func (ws *walletSession) describe(ctx context.Context, w io.Writer, walletID com
 		if len(held) == 0 {
 			held = append(held, "no TEE: the key is lost")
 		}
-		fmt.Fprintf(w, "%s  key %d: address %s, public key %#x, held by %s\n", indent, k, addr, pub, strings.Join(held, ", ")) //nolint:errcheck // stdout
+		fmt.Fprintf(w, "%s  key %d: %s, held by %s\n", indent, k, key, strings.Join(held, ", ")) //nolint:errcheck // stdout
 	}
 	return nil
 }

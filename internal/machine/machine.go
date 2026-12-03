@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -65,12 +67,45 @@ func (p Proxy) do(ctx context.Context, method, path string, header http.Header, 
 	case resp.StatusCode == http.StatusNotFound:
 		return ErrNotFound
 	case resp.StatusCode != http.StatusOK:
-		return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, firstLine(b))
+		return &StatusError{Code: resp.StatusCode, msg: fmt.Sprintf("%s %s: %s: %s", method, path, resp.Status, firstLine(b))}
 	}
 	if err := json.Unmarshal(b, out); err != nil {
 		return fmt.Errorf("decoding %s %s: %w", method, path, err)
 	}
 	return nil
+}
+
+// StatusError is a proxy's answer other than 200 and 404.
+type StatusError struct {
+	Code int
+	msg  string
+}
+
+func (e *StatusError) Error() string { return e.msg }
+
+// Transient reports whether err may pass if the call is made again: a
+// connection or timeout error, or a 5xx or 429 answer, such as a tunnel's 502.
+func Transient(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	if se, ok := errors.AsType[*StatusError](err); ok {
+		return se.Code >= 500 || se.Code == http.StatusTooManyRequests
+	}
+	// a *url.Error is a net.Error whatever it wraps, a bad URL too
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		err = ue.Err
+	}
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+		return true
+	}
+	if _, ok := errors.AsType[*net.OpError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return true
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // firstLine is the start of an error body, short enough for one line.

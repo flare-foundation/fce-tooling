@@ -42,6 +42,7 @@ import (
 const (
 	statusInitialized = 1
 	statusProduction  = 2
+	statusBanned      = 5
 )
 
 // machineStatuses names MachineManager's machine statuses, by number.
@@ -461,10 +462,19 @@ func poll(ctx context.Context, st stack.Stack, deadline time.Time, interval time
 	return pollUntil(ctx, func() error { return alive(ctx, st) }, deadline, interval, f)
 }
 
-// pollUntil is poll with check in place of the stack's: it stops polling once check fails.
+// pollUntil is poll with check in place of the stack's: it stops polling once
+// check fails. It polls on through f's transient errors, such as a tunnel's 502.
 func pollUntil(ctx context.Context, check func() error, deadline time.Time, interval time.Duration, f func() (bool, error)) error {
+	warned := ""
 	for {
 		done, err := f()
+		if err != nil && ctx.Err() == nil && machine.Transient(err) {
+			if msg := transientMessage(err); msg != warned {
+				fmt.Printf("WARN  %s; trying again\n", msg)
+				warned = msg
+			}
+			done, err = false, nil
+		}
 		if done || err != nil {
 			return err
 		}
@@ -483,6 +493,14 @@ func pollUntil(ctx context.Context, check func() error, deadline time.Time, inte
 }
 
 var errTimeout = errors.New("timed out")
+
+// transientMessage is err without the URL a *url.Error quotes: an RPC's may carry an API key.
+func transientMessage(err error) string {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		return ue.Op + ": " + ue.Err.Error()
+	}
+	return err.Error()
+}
 
 // waitInfo waits until the machine has the chain's current signing policy, then
 // checks what it will register with.
