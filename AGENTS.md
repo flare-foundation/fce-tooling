@@ -20,7 +20,7 @@ Extensions are built from the extension scaffold, a separate repo.
 - `internal/fork`: finds an extension directory's fork, checks its `fce-version`, and reads its `fce-i-know-what-im-doing` file.
 - `internal/chain`: connects to a Flare network: its RPC, Flare's contract registry and the FlareTeeManager it names, and transactions signed with a key from a Foundry keystore.
 - `internal/forge`: runs an extension's forge scripts against a chain.
-- `internal/record`: an extension's deployment record, what fce deployed and registered on one chain, and the lock a wallet command holds on it.
+- `internal/record`: an extension's deployment record, what fce deployed and registered on one chain, and the lock a command writing it holds.
 - `internal/machine`: fcc-proxy's external API as fce uses it: a machine's info, results and their signatures, direct actions, and what registering a machine, proving it available, confirming a wallet key and restoring one take.
 - `internal/stack`: a test machine's stack: its run directory, one per extension and machine name, fcc-proxy's config, the Compose file, and the run's state.
 - `launcher/`: a copy of the scaffold's launcher, its own module `github.com/flare-foundation/fce-launcher` as the scaffold's is, standard library only; a test fails when the two differ.

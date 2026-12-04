@@ -19,5 +19,6 @@
 - `fce run` opens the quick tunnel again when trycloudflare refuses it, up to five times, also when cloudflared exits just after logging the refusal.
 - Waits for a machine's results poll on through connection errors and 5xx answers, such as a tunnel's 502.
 - `fce` warns about a machine of the extension whose `state.json` it can't read, instead of skipping it.
+- `fce deploy`, `add-version`, `governance` and `disable-version` lock the deployment record too, and `fce deploy` records the register transaction, signed, before sending it, so a rerun never registers a second extension.
 - `fce encrypt -pubkey` takes hex without `0x`, or with `0X`, too, and `fce wallet` prints public keys with it.
 - `fce conformance` closes its own idle connections before the SIGTERM: a spare one held up the extension's shutdown, failing "exit code 0 after SIGTERM" now and then.

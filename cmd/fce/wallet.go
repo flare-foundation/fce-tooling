@@ -8,7 +8,6 @@ import (
 	"io"
 	"math/big"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -99,38 +98,12 @@ func walletCmd(ctx context.Context, args []string) int {
 	if sub != "" {
 		name += " " + sub
 	}
-	return sessionCmd(ctx, name, args, true, extra, func(s *session) error {
+	return sessionCmd(ctx, name, args, true, extra, locked(func(s *session) error {
 		if err := s.setName(o.name); err != nil {
 			return err
 		}
-		l, err := s.lock()
-		if err != nil {
-			return err
-		}
-		defer l.Close() //nolint:errcheck // the process ends soon after
 		return s.wallet(ctx, sub, o)
-	})
-}
-
-// lock takes the record's lock for the rest of the session, then reads the
-// record again: another fce may have changed it since the session read it.
-func (s *session) lock() (*record.Lock, error) {
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return nil, err
-	}
-	l, err := record.TryLock(filepath.Join(cache, "fce", "locks"), s.path)
-	if errors.Is(err, record.ErrLocked) {
-		return nil, fmt.Errorf("another fce is working on %s (%w): let it finish, then run this again", s.relPath(), err)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if s.rec, err = record.Load(s.path); err != nil {
-		l.Close() //nolint:errcheck,gosec // failing already
-		return nil, err
-	}
-	return l, nil
+	}))
 }
 
 // walletSession is a wallet command's contracts, on the session's chain.
@@ -552,25 +525,7 @@ func (ws *walletSession) wait(ctx context.Context, tx common.Hash) (*types.Recei
 // with its signed bytes until it is mined, so a later run sends the same again
 // rather than a second; a reverted one is forgotten, and a new one sent.
 func (ws *walletSession) transactRecorded(ctx context.Context, what string, tx **common.Hash, save func() error, f func(*bind.TransactOpts) (*types.Transaction, error)) (*types.Receipt, error) {
-	r := recorder{
-		b: ws.c.Client, signer: types.LatestSignerForChainID(ws.c.ID), from: ws.w.Address,
-		rec: ws.rec, save: save, wait: ws.wait, path: ws.relPath(),
-	}
-	return r.send(ctx, what, tx, func(nonce *uint64) (*types.Transaction, error) {
-		opts, err := ws.w.Opts(ctx, ws.c)
-		if err != nil {
-			return nil, err
-		}
-		opts.NoSend = true
-		if nonce != nil {
-			opts.Nonce = new(big.Int).SetUint64(*nonce)
-		}
-		t, err := f(opts)
-		if err != nil {
-			return nil, chain.Explain(err, ws.abis...)
-		}
-		return t, nil
-	})
+	return ws.sendRecorded(ctx, what, tx, save, ws.wait, ws.abis, f)
 }
 
 // enablement lets the signer own wallet projects of the extension, with keys

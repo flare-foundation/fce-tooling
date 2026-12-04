@@ -27,7 +27,7 @@ type Record struct {
 	Deployer          common.Address  `json:"deployer"`
 	InstructionSender common.Address  `json:"instructionSender"`
 	StateVerifier     *common.Address `json:"stateVerifier,omitempty"`
-	// RegisterTx is ExtensionManager.register's transaction, recorded before it is mined.
+	// RegisterTx is ExtensionManager.register's transaction, recorded, signed, before it is sent.
 	RegisterTx  *common.Hash `json:"registerTx,omitempty"`
 	ExtensionID *uint64      `json:"extensionId,omitempty"`
 	Versions    []Version    `json:"versions,omitempty"`

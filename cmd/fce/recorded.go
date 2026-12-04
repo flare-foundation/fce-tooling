@@ -7,6 +7,8 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -24,6 +26,30 @@ type txBackend interface {
 
 // errNotMined means a transaction isn't mined in the time fce waits for it.
 var errNotMined = errors.New("isn't mined")
+
+// sendRecorded sends f's transaction through a recorder on the session's record:
+// wait waits for it, and abis decode its revert.
+func (s *session) sendRecorded(ctx context.Context, what string, tx **common.Hash, save func() error, wait func(context.Context, common.Hash) (*types.Receipt, error), abis []*abi.ABI, f func(*bind.TransactOpts) (*types.Transaction, error)) (*types.Receipt, error) {
+	r := recorder{
+		b: s.c.Client, signer: types.LatestSignerForChainID(s.c.ID), from: s.w.Address,
+		rec: s.rec, save: save, wait: wait, path: s.relPath(),
+	}
+	return r.send(ctx, what, tx, func(nonce *uint64) (*types.Transaction, error) {
+		opts, err := s.w.Opts(ctx, s.c)
+		if err != nil {
+			return nil, err
+		}
+		opts.NoSend = true
+		if nonce != nil {
+			opts.Nonce = new(big.Int).SetUint64(*nonce)
+		}
+		t, err := f(opts)
+		if err != nil {
+			return nil, chain.Explain(err, abis...)
+		}
+		return t, nil
+	})
+}
 
 // recorder sends transactions whose hash and signed bytes a record keeps before they go out.
 type recorder struct {

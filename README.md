@@ -74,6 +74,7 @@ The fork's `fce-version` file names the `fce` versions it works with, as a versi
   The plaintext comes from stdin, so it stays out of shell history.
 - `fce deploy` deploys the extension's contracts with its `contracts/script/Deploy.s.sol`, registers them with FlareTeeManager, allows the deployer to own the extension's machines, and runs its `contracts/script/PostRegister.s.sol`.
   Run again, it finishes what is left, and changes nothing once all is done.
+  It records the register transaction, signed, before sending it: a rerun waits for it, or sends the same one again, never a second, which would make a second extension.
 - `fce add-version` builds the image with `make image` and allows its config digest, under the image's version label, on the platforms `-platform` names, such as `GCP_AMD_SEV`.
   The fork must have no uncommitted changes, so others can rebuild the image; that is a recommendation.
   `-test` allows fcc-node's fixed test code hash on `TEST_PLATFORM` instead, for a machine in test mode; that hash says nothing about the code.
@@ -104,6 +105,7 @@ The deployer owns the contracts and the extension.
 
 fce keeps what it did in the extension's deployment record, `<dir>/deployments/<chain>.json`: the chain, FlareTeeManager, the contracts, the extension id, the versions it allowed, each with the commit its image was built from, the governance, and the wallet project with what `fce wallet` hasn't finished.
 Commit it: it publishes the extension's addresses with its code, and the next commands read it.
+A command that writes it, `deploy`, `add-version`, `governance`, `disable-version` or a wallet command, holds its lock until it ends, and fails at once if another fce holds it.
 On anvil the record is `anvil-<chain>.json`, which the scaffold's `.gitignore` leaves out.
 
 `fce deploy` runs `forge soldeer install`, then the extension's scripts in `<dir>/contracts`, with these variables:
@@ -320,7 +322,6 @@ The chain keeps the wallets, their keys and the machines holding each key, and `
 The deployment record keeps the wallet project and only what fce sent and hasn't finished: the wallet being set up and the keys asked for, so a rerun resumes them.
 A transaction whose result is only in its receipt, such as the one creating a wallet or asking for a key, is recorded there, signed, before fce sends it: a rerun waits for it, or sends the same one again, never a second; fce checks the chain before sending any other.
 fce waits for each transaction up to `-timeout`, 5 minutes for `create` and `enable`; run the command again to keep waiting.
-A wallet command holds the record's lock until it ends, and fails at once if another fce holds it.
 
 A key lives only in the memory of the machines holding it, and an enabled wallet takes no more keys: once every holder is gone, the key is lost, and a contract that names the wallet for good needs a new deployment.
 A wallet on fce run's machine lasts as long as that machine, unless its keys are copied to another first.

@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/flare-foundation/fce-tooling/internal/chain"
+	"github.com/flare-foundation/fce-tooling/internal/fork"
 	"github.com/flare-foundation/fce-tooling/internal/machine"
 	"github.com/flare-foundation/fce-tooling/internal/record"
 	"github.com/stretchr/testify/assert"
@@ -376,4 +378,50 @@ func TestPollUntilTransient(t *testing.T) {
 		return false, &machine.StatusError{Code: http.StatusBadGateway}
 	})
 	require.ErrorIs(t, err, errTimeout, "transient errors poll until the deadline")
+}
+
+//nolint:paralleltest // sets XDG_CACHE_HOME, where the locks live
+func TestLocked(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no flock")
+	}
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir()) // macOS's cache dir
+	root := t.TempDir()
+	manager := common.HexToAddress("0x1")
+	path := record.Path(root, "template", "coston2")
+	newSession := func() *session {
+		return &session{
+			ext:  fork.Extension{Root: root, Dir: "template"},
+			c:    &chain.Chain{ID: big.NewInt(114), Name: "coston2", Manager: manager},
+			path: path,
+		}
+	}
+
+	outer := newSession()
+	inner := newSession()
+	ran := false
+	require.NoError(t, locked(func(s *session) error {
+		assert.Nil(t, s.rec, "no record yet")
+		s.rec = &record.Record{ChainID: 114, FlareTeeManager: manager}
+		require.NoError(t, s.save())
+
+		err := locked(func(*session) error { ran = true; return nil })(inner)
+		require.ErrorIs(t, err, record.ErrLocked)
+		assert.ErrorContains(t, err, "another fce is working on template/deployments/coston2.json")
+		return nil
+	})(outer))
+	assert.False(t, ran, "refused while locked")
+
+	require.NoError(t, locked(func(s *session) error {
+		require.NotNil(t, s.rec, "read again once locked")
+		ran = true
+		return nil
+	})(inner))
+	assert.True(t, ran, "released")
+
+	other := newSession()
+	other.c.Manager = common.HexToAddress("0x2")
+	err := locked(func(*session) error { return nil })(other)
+	assert.ErrorContains(t, err, "FlareTeeManager redeployed")
 }

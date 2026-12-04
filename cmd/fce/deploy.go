@@ -17,6 +17,7 @@ import (
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/flare-foundation/fce-tooling/imagecheck"
 	"github.com/flare-foundation/fce-tooling/internal/chain"
@@ -79,10 +80,9 @@ func openSession(ctx context.Context, f chainFlags, dirs []string, signs bool) (
 		s.close()
 		return nil, err
 	}
-	if s.rec != nil && (s.rec.ChainID != s.c.ID.Uint64() || s.rec.FlareTeeManager != s.c.Manager) {
+	if err := s.checkRecord(); err != nil {
 		s.close()
-		return nil, fmt.Errorf("%s is for chain %d's FlareTeeManager %s; was FlareTeeManager redeployed? Move the record away to deploy again",
-			s.relPath(), s.rec.ChainID, s.rec.FlareTeeManager)
+		return nil, err
 	}
 	if signs {
 		if s.w, err = chain.Open(f.account, f.keystore, f.passwordFile); err != nil {
@@ -92,6 +92,52 @@ func openSession(ctx context.Context, f chainFlags, dirs []string, signs bool) (
 		fmt.Printf("account %s\n", s.w.Address)
 	}
 	return s, nil
+}
+
+// checkRecord refuses a record of another chain or FlareTeeManager.
+func (s *session) checkRecord() error {
+	if s.rec != nil && (s.rec.ChainID != s.c.ID.Uint64() || s.rec.FlareTeeManager != s.c.Manager) {
+		return fmt.Errorf("%s is for chain %d's FlareTeeManager %s; was FlareTeeManager redeployed? Move the record away to deploy again",
+			s.relPath(), s.rec.ChainID, s.rec.FlareTeeManager)
+	}
+	return nil
+}
+
+// locked is do for a command that writes the record: it holds the record's lock
+// throughout, so two fce runs never write over each other's changes.
+func locked(do func(*session) error) func(*session) error {
+	return func(s *session) error {
+		l, err := s.lock()
+		if err != nil {
+			return err
+		}
+		defer l.Close() //nolint:errcheck // the process ends soon after
+		return do(s)
+	}
+}
+
+// lock takes the record's lock for the rest of the session, then reads the
+// record again: another fce may have changed it since the session read it.
+func (s *session) lock() (*record.Lock, error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return nil, err
+	}
+	l, err := record.TryLock(filepath.Join(cache, "fce", "locks"), s.path)
+	if errors.Is(err, record.ErrLocked) {
+		return nil, fmt.Errorf("another fce is working on %s (%w): let it finish, then run this again", s.relPath(), err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if s.rec, err = record.Load(s.path); err == nil {
+		err = s.checkRecord()
+	}
+	if err != nil {
+		l.Close() //nolint:errcheck,gosec // failing already
+		return nil, err
+	}
+	return l, nil
 }
 
 func (s *session) close() {
@@ -187,7 +233,7 @@ func argsCmd(ctx context.Context, name string, args []string, signs bool, extra 
 }
 
 func deployCmd(ctx context.Context, args []string) int {
-	return sessionCmd(ctx, "deploy", args, true, nil, func(s *session) error { return s.deploy(ctx) })
+	return sessionCmd(ctx, "deploy", args, true, nil, locked(func(s *session) error { return s.deploy(ctx) }))
 }
 
 // deploy runs the steps an extension needs once, each skipped when done:
@@ -294,8 +340,9 @@ func (s *session) readDeployOutput(ctx context.Context, path string) (deployOutp
 	return o, nil
 }
 
-// register registers the contracts. The transaction is recorded before it is
-// mined: the id is only in its receipt, and registering the sender again reverts.
+// register registers the contracts. The transaction is recorded, signed, before
+// it is sent: the id is only in its receipt, and a second register would make a
+// second extension.
 func (s *session) register(ctx context.Context) (*big.Int, error) {
 	if s.rec.ExtensionID != nil {
 		id := new(big.Int).SetUint64(*s.rec.ExtensionID)
@@ -306,41 +353,15 @@ func (s *session) register(ctx context.Context) (*big.Int, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.rec.RegisterTx != nil {
-		if _, _, err := s.c.Client.TransactionByHash(ctx, *s.rec.RegisterTx); errors.Is(err, ethereum.NotFound) {
-			s.rec.RegisterTx = nil // dropped; send it again
-		} else if err != nil {
-			return nil, err
-		}
+	var verifier common.Address
+	if s.rec.StateVerifier != nil {
+		verifier = *s.rec.StateVerifier
 	}
-	if s.rec.RegisterTx == nil {
-		opts, err := s.w.Opts(ctx, s.c)
-		if err != nil {
-			return nil, err
-		}
-		var verifier common.Address
-		if s.rec.StateVerifier != nil {
-			verifier = *s.rec.StateVerifier
-		}
-		tx, err := em.Register(opts, verifier, s.rec.InstructionSender)
-		if err != nil {
-			return nil, fmt.Errorf("register: %w", err)
-		}
-		h := tx.Hash()
-		s.rec.RegisterTx = &h
-		if err := s.save(); err != nil {
-			return nil, err
-		}
-	}
-	r, err := s.c.Wait(ctx, *s.rec.RegisterTx)
-	if errors.Is(err, chain.ErrReverted) {
-		s.rec.RegisterTx = nil // the next run sends it again
-		if err := s.save(); err != nil {
-			return nil, err
-		}
-	}
+	r, err := s.sendRecorded(ctx, "register", &s.rec.RegisterTx, s.save, s.c.Wait, nil, func(o *bind.TransactOpts) (*types.Transaction, error) {
+		return em.Register(o, verifier, s.rec.InstructionSender)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("register: %w", err)
+		return nil, err
 	}
 	for _, l := range r.Logs {
 		if l.Address != s.c.Manager {
@@ -419,9 +440,9 @@ func addVersionCmd(ctx context.Context, args []string) int {
 		fs.BoolVar(&test, "test", false, "register fcc-node's test code hash on "+chain.TestPlatform+" instead, for a machine in test mode")
 		fs.BoolVar(&relax, relaxFlag, false, relaxUsage)
 	}
-	return sessionCmd(ctx, "add-version", args, true, extra, func(s *session) error {
+	return sessionCmd(ctx, "add-version", args, true, extra, locked(func(s *session) error {
 		return s.version(ctx, platforms, test, relax)
-	})
+	}))
 }
 
 // version builds the image and allows its code hash on the platforms, by ExtensionManager.addTeeVersion.
@@ -614,9 +635,9 @@ func governanceCmd(ctx context.Context, args []string) int {
 		fs.StringVar(&signers, "signers", "", "the governance's signers, comma-separated addresses")
 		fs.Uint64Var(&threshold, "threshold", 0, "how many of the signers a governance action needs")
 	}
-	return sessionCmd(ctx, "governance", args, true, extra, func(s *session) error {
+	return sessionCmd(ctx, "governance", args, true, extra, locked(func(s *session) error {
 		return s.governance(ctx, signers, threshold)
-	})
+	}))
 }
 
 // governance sets the extension's TEE governance, which a machine's GOVERNANCE_* settings must match.
