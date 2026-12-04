@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"math/big"
 	mrand "math/rand/v2"
 	"net"
@@ -448,12 +449,11 @@ func alive(ctx context.Context, st stack.Stack) error {
 		return err
 	}
 	var names []string
-	for svc, code := range exited {
-		names = append(names, fmt.Sprintf("%s (exit %d)", svc, code))
+	for _, svc := range slices.Sorted(maps.Keys(exited)) {
+		names = append(names, fmt.Sprintf("%s (exit %d)", svc, exited[svc]))
 		fmt.Printf("---- %s's last logs\n", svc)
 		_ = st.Logs(ctx, os.Stdout, false, 30, svc)
 	}
-	slices.Sort(names)
 	return fmt.Errorf("stopped: %s", strings.Join(names, ", "))
 }
 

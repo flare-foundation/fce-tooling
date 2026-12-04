@@ -445,10 +445,10 @@ func addVersionCmd(ctx context.Context, args []string) int {
 	}))
 }
 
-// version builds the image and allows its code hash on the platforms, by ExtensionManager.addTeeVersion.
 // testVersionWarning is printed by add-version -test: contracts can't tell a test machine from a TEE.
 const testVersionWarning = "a test version binds no code: its machines run without a TEE, their operators hold their keys, and contracts accept their signatures; use it on an extension real users don't use, or disable it (fce disable-version -test) before they arrive"
 
+// version builds the image and allows its code hash on the platforms, by ExtensionManager.addTeeVersion.
 func (s *session) version(ctx context.Context, platformList string, test, relax bool) error {
 	id, err := s.extensionID()
 	if err != nil {
@@ -760,11 +760,13 @@ func (s *session) status(ctx context.Context) error {
 	add("instructionSender bound to the extension (extensionId())", s.bound(ctx, id))
 
 	hashes, err := em.GetSupportedCodeHashes(call, id)
+	versions := s.rec.Versions
 	if err != nil {
 		add("versions", err)
+		versions = nil // each would report "not allowed on chain"
 	}
 	testAllowed := false
-	for _, v := range s.rec.Versions {
+	for _, v := range versions {
 		var err error
 		var off []string
 		if !slices.Contains(hashes, [32]byte(v.CodeHash)) {

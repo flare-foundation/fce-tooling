@@ -170,7 +170,7 @@ func (s *session) direct(ctx context.Context, args []string, timeout time.Durati
 	return nil
 }
 
-// resultPoll is how often waitResult asks the proxy; short, so the times it prints are close.
+// resultPoll is how often a result is polled; short, so printed times are close.
 const resultPoll = 250 * time.Millisecond
 
 // waitResult waits for an action's final result, showing pending and partial

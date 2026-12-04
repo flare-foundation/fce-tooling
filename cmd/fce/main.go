@@ -58,10 +58,10 @@
 // production, and shows its logs until interrupted. Stopping it, on Ctrl-C or
 // with stop after -detach, pauses the machine on chain and removes it; -name
 // runs another machine of the extension beside it, which stop, direct and
-// wallet pick with -name. send
-// calls the extension's contract and waits for the result of each instruction
-// the call sent; direct posts a direct action to the running machine and waits
-// for its result. Both check the TEE's and the proxy's signatures.
+// wallet pick with -name. send calls the extension's contract and waits for the
+// result of each instruction the call sent; direct posts a direct action to the
+// running machine and waits for its result. Both check the TEE's and the
+// proxy's signatures.
 //
 // wallet sets up wallets of EVM keys that machines of the extension generate
 // and hold. create lets the signer own the extension's wallet projects, creates
@@ -77,10 +77,12 @@
 // list that lets it, the source's backup for the destination, the
 // destination's restore, and its signed proof confirmed. Each step is skipped
 // when done, so a rerun finishes what is left. The chain keeps the wallets, keys
-// and holders; the deployment record only what wallet sent and hasn't finished,
-// a transaction whose result is only in its receipt recorded, signed, before it
-// is sent. A wallet command holds the record's lock until it ends, and fails if
-// another fce holds it.
+// and holders; the deployment record only what wallet sent and hasn't finished.
+//
+// A command that writes the deployment record holds its lock until it ends, and
+// fails if another fce holds it. A transaction whose result is only in its
+// receipt, such as register's, is recorded, signed, before it is sent, so a
+// rerun never sends it twice.
 package main
 
 import (

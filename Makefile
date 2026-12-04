@@ -1,5 +1,5 @@
 # pinned and built by the module's toolchain; a golangci-lint built with an older Go refuses the go.mod version
-GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
+GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 
 # launcher/ mirrors the scaffold's launcher, its own module
 MODULES := . launcher
@@ -18,8 +18,8 @@ test:
 		echo "$$m: CGO_ENABLED=1 -race"; (cd $$m && CGO_ENABLED=1 go test -race ./...) || exit 1; \
 	done
 
-# deploy, add-version, governance and status on an anvil fork of Coston2, against the scaffold checkout FCE_SCAFFOLD,
-# and launcher/ against its launcher/; needs anvil, forge, Docker and the network. FCE_FORK_URL overrides the chain.
+# the on-chain commands on an anvil fork of Coston2, against the scaffold checkout FCE_SCAFFOLD, and launcher/ against
+# its launcher/; needs anvil, forge, Docker and the network. FCE_FORK_URL overrides the chain.
 test-fork:
 	@test -n "$$FCE_SCAFFOLD" || { echo "set FCE_SCAFFOLD to a scaffold checkout" >&2; exit 2; }
 	@go test -count=1 -run '^TestLauncherMirror$$' ./imagecheck

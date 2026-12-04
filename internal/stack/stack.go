@@ -109,12 +109,14 @@ func For(base, chain, root, dir, name string) Stack {
 		id, key = id+"\x00"+name, key+"-"+name
 	}
 	sum := sha256.Sum256([]byte(id))
-	key = keyChars.ReplaceAllString(strings.ToLower(key), "-") + "-" + hex.EncodeToString(sum[:4])
+	key = slug(key) + "-" + hex.EncodeToString(sum[:4])
 	return Stack{Dir: filepath.Join(base, key), Project: "fce-" + key, Platform: Platform}
 }
 
 // keyChars are what a stack's key replaces with a dash.
 var keyChars = regexp.MustCompile(`[^a-z0-9]+`)
+
+func slug(s string) string { return keyChars.ReplaceAllString(strings.ToLower(s), "-") }
 
 var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,15}$`)
 
@@ -150,7 +152,7 @@ func Find(base, chain, root, dir string) (found []Running, unreadable []error, e
 		return nil, nil, err
 	}
 	def := For(base, chain, root, dir, "")
-	prefix := keyChars.ReplaceAllString(strings.ToLower(chain+"-"+dir), "-") + "-"
+	prefix := slug(chain + "-" + dir + "-") // every key of the extension's machines starts so
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue

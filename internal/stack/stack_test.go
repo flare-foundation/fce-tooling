@@ -75,6 +75,14 @@ func TestFind(t *testing.T) {
 	assert.Equal(t, def.Dir, got[0].Dir)
 	assert.Equal(t, b.Dir, got[1].Dir)
 	assert.Equal(t, "b", got[1].State.Name)
+
+	odd := For(base, "coston2", "/fork", "x_", "n") // a named machine of a dir ending in punctuation
+	require.NoError(t, os.MkdirAll(odd.Dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(odd.Dir, "state.json"), []byte("{"), 0o600))
+	_, bad, err = Find(base, "coston2", "/fork", "x_")
+	require.NoError(t, err)
+	require.Len(t, bad, 1)
+	assert.ErrorContains(t, bad[0], odd.Dir)
 }
 
 func TestReadDB(t *testing.T) {

@@ -1,6 +1,7 @@
 // Package machine talks to a TEE machine's fcc-proxy over its external API:
 // the signed TEE info a machine registers with, action results and their
-// signatures, availability proofs, and direct actions.
+// signatures, availability proofs, direct actions, and wallet key proofs and
+// backups.
 package machine
 
 import (

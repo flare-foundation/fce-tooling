@@ -372,7 +372,7 @@ A recommendation fails too, unless the developer turns on the i-know-what-im-doi
 
 - `make lint`: golangci-lint (pinned in the Makefile), and `go.mod` must be tidy.
 - `make test`: go test with cgo off, then on with the race detector.
-- `make test-fork`: deploy, add-version, governance, disable-version, status and send on an anvil fork of Coston2.
+- `make test-fork`: deploy, add-version, governance, disable-version, status, send, wallet up to its keys, and restore's and stop's refusals on an anvil fork of Coston2, and the launcher mirror.
 - `make test-live`: deploy, run, send, direct and stop the template on Coston2, with real funds.
 
 Requirements: Go 1.27.4 or higher, and gcc for the cgo run.
