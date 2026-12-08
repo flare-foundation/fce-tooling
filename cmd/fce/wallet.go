@@ -277,11 +277,10 @@ func (s *session) wallet(ctx context.Context, sub string, o walletOpts) error {
 	return nil
 }
 
-// finished reports whether fce wallet has nothing left to do: the wallet it
-// was setting up is enabled, by an earlier run that stopped before the record
-// forgot it, or outside fce, and is described and forgotten; or, with none in
-// progress, the project has an enabled wallet already. So a rerun never pays
-// for a second wallet.
+// finished reports whether fce wallet has nothing left to do, so a rerun never
+// pays for a second wallet: the recorded wallet is enabled already, or, with
+// none recorded, the project has an enabled one. It describes that wallet, and
+// the record forgets a recorded one.
 func (ws *walletSession) finished(ctx context.Context) (bool, error) {
 	p := ws.rec.WalletProject
 	if p == nil {
@@ -520,10 +519,8 @@ func (ws *walletSession) wait(ctx context.Context, tx common.Hash) (*types.Recei
 	return r, err
 }
 
-// transactRecorded is transact for a transaction whose result is only in its
-// receipt: *tx records it, saved before it is sent, so a later run finds it,
-// with its signed bytes until it is mined, so a later run sends the same again
-// rather than a second; a reverted one is forgotten, and a new one sent.
+// transactRecorded is sendRecorded with ws's wait and abis, for a transaction
+// whose result is only in its receipt.
 func (ws *walletSession) transactRecorded(ctx context.Context, what string, tx **common.Hash, save func() error, f func(*bind.TransactOpts) (*types.Transaction, error)) (*types.Receipt, error) {
 	return ws.sendRecorded(ctx, what, tx, save, ws.wait, ws.abis, f)
 }

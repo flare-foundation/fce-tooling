@@ -185,9 +185,9 @@ func (s *session) running() ([]stack.Running, error) {
 var unreadableWarned sync.Map
 
 // run starts a test machine for the extension and takes it to production:
-// register (r), the TEE's attestation of the challenge, the availability check
-// (a) and toProduction (p). Unless detached, it then shows the logs until
-// interrupted; stopping pauses the machine and removes the stack.
+// register, the TEE's attestation of the challenge, the availability check and
+// toProduction. Unless detached, it then shows the logs until interrupted;
+// stopping pauses the machine and removes the stack.
 func (s *session) run(ctx context.Context, o runOpts) (err error) {
 	id, err := s.extensionID()
 	if err != nil {
@@ -808,7 +808,7 @@ func (p *production) send(ctx context.Context, what string, value *big.Int, keep
 	return r, nil
 }
 
-// register is r: MachineManager.register, which also sets a challenge for the machine to attest.
+// register calls MachineManager.register, which also sets a challenge for the machine to attest.
 func (p *production) register(ctx context.Context, info *teetypes.SignedTeeInfoResponse) (challenge, error) {
 	data, sig, err := machine.Registration(info)
 	if err != nil {
@@ -832,7 +832,7 @@ func (p *production) register(ctx context.Context, info *teetypes.SignedTeeInfoR
 	return c, nil
 }
 
-// requestAttestation is R: a new challenge for the machine to attest.
+// requestAttestation sets a new challenge for the machine to attest.
 func (p *production) requestAttestation(ctx context.Context) (challenge, error) {
 	fee, err := p.fee(ctx, op.Reg, op.TEEAttestation, *p.state.TeeID)
 	if err != nil {
@@ -882,7 +882,7 @@ func (p *production) waitAttestation(ctx context.Context, id common.Hash, deadli
 	return nil
 }
 
-// availability is a: an extension-0 machine checks this one's attestation; its proof follows.
+// availability has an extension-0 machine check this one's attestation, and returns its proof.
 func (p *production) availability(ctx context.Context, attestation common.Hash, expires time.Time) (machinemanager.ITeeAvailabilityCheckProof, error) {
 	var proof machinemanager.ITeeAvailabilityCheckProof
 	active, err := p.mm.GetActiveTeeMachines(p.s.call(ctx), big.NewInt(0))
@@ -972,7 +972,7 @@ func (p *production) availability(ctx context.Context, attestation common.Hash, 
 	return proof, nil
 }
 
-// production is p: MachineManager.toProduction with the availability proof.
+// production calls MachineManager.toProduction with the availability proof.
 func (p *production) production(ctx context.Context, proof machinemanager.ITeeAvailabilityCheckProof) error {
 	if _, err := p.send(ctx, "toProduction", nil, &p.state.ProductionTx, func(o *bind.TransactOpts) (*types.Transaction, error) {
 		return p.mm.ToProduction(o, proof)

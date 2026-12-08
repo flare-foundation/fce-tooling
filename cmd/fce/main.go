@@ -13,7 +13,7 @@
 //	fce governance (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] -signers addresses -threshold n dir
 //	fce disable-version (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] (-hash codehash | -test) [-platform names] dir
 //	fce status (-chain name | -rpc url) dir
-//	fce run (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-indexer-db file] [-url url] [-port n] [-name name] [-detach] [-i-know-what-im-doing] dir
+//	fce run (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-indexer-db file] [-url url] [-port n] [-name name] [-detach] [-host-platform] [-i-know-what-im-doing] dir
 //	fce stop (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-name name] dir
 //	fce send (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-value wei] [-timeout duration] dir (signature [args...] | calldata)
 //	fce direct (-chain name | -rpc url) [-name name] [-timeout duration] dir opType opCommand [message]
@@ -111,7 +111,7 @@ const usage = `usage:
   fce governance (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] -signers addresses -threshold n dir
   fce disable-version (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] (-hash codehash | -test) [-platform names] dir
   fce status (-chain name | -rpc url) dir
-  fce run (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-indexer-db file] [-url url] [-port n] [-name name] [-detach] [-i-know-what-im-doing] dir
+  fce run (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-indexer-db file] [-url url] [-port n] [-name name] [-detach] [-host-platform] [-i-know-what-im-doing] dir
   fce stop (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-name name] dir
   fce send (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-value wei] [-timeout duration] dir (signature [args...] | calldata)
   fce direct (-chain name | -rpc url) [-name name] [-timeout duration] dir opType opCommand [message]

@@ -36,22 +36,20 @@ type Record struct {
 	WalletProject *WalletProject `json:"walletProject,omitempty"`
 	// MachinePaths is the machine path list fce wallet restore is making, until it is signed.
 	MachinePaths *PendingPaths `json:"machinePaths,omitempty"`
-	// SignedTxs are the signed bytes, by hash, of the recorded transactions above whose result
-	// is only in their receipt: saved before they are sent and kept until mined, so a rerun
-	// sends the same one again rather than a second.
+	// SignedTxs are the signed bytes, by hash, of the recorded transactions above, kept from
+	// before they are sent until mined, so a rerun sends the same one again, not a second.
 	SignedTxs map[common.Hash]hexutil.Bytes `json:"signedTxs,omitempty"`
 }
 
-// PendingPaths is a machine path list being made: the paths fce means it to hold,
-// createNewMachinePathList's transaction, recorded before it is mined, then the list's
-// nonce its receipt names, and the transactions that add its paths, finalize and sign it.
+// PendingPaths is the machine path list fce wallet restore is making, and its transactions.
 type PendingPaths struct {
 	// Paths are the active list's paths, then the pair to restore between, in the order fce adds them.
 	Paths []struct {
 		SourceTeeIds      []common.Address `json:"sourceTeeIds"`
 		DestinationTeeIds []common.Address `json:"destinationTeeIds"`
 	} `json:"paths,omitempty"`
-	CreateTx   *common.Hash `json:"createTx,omitempty"`
+	CreateTx *common.Hash `json:"createTx,omitempty"`
+	// Nonce is the list's, from CreateTx's receipt.
 	Nonce      *uint64      `json:"nonce,omitempty"`
 	AddTx      *common.Hash `json:"addTx,omitempty"`
 	FinalizeTx *common.Hash `json:"finalizeTx,omitempty"`
@@ -76,9 +74,8 @@ type Governance struct {
 	Threshold uint64           `json:"threshold"`
 }
 
-// WalletProject is a wallet project, by WalletProjectManager.createProject; its key type and
-// signing algorithm are fixed for good. The chain holds its wallets, their keys and the keys'
-// holders; the record keeps only what fce wallet sent and hasn't finished.
+// WalletProject is the extension's wallet project, by WalletProjectManager.createProject, and
+// what fce wallet sent and hasn't finished; its key type and signing algorithm are fixed for good.
 type WalletProject struct {
 	// CreateTx is createProject's transaction, recorded before it is mined: the id is only in its receipt.
 	CreateTx    *common.Hash `json:"createTx,omitempty"`
@@ -95,9 +92,8 @@ type WalletProject struct {
 	Restores []PendingRestore `json:"restores,omitempty"`
 }
 
-// PendingRestore is a key being copied from one TEE to another: directBackup's transaction
-// and the KEY_DIRECT_BACKUP instruction its receipt names, then directRestore's and its
-// KEY_DIRECT_RESTORE instruction, then confirmKey's transaction.
+// PendingRestore is a key being copied from TEE From to TEE To: the transactions that back it
+// up, restore and confirm it, and the instructions the backup's and restore's receipts name.
 type PendingRestore struct {
 	Wallet             common.Hash    `json:"wallet"`
 	KeyID              uint64         `json:"keyId"`
@@ -110,8 +106,8 @@ type PendingRestore struct {
 	ConfirmTx          *common.Hash   `json:"confirmTx,omitempty"`
 }
 
-// PendingKey is a key a TEE was asked to generate: addKey's transaction, recorded before it is
-// mined, then the key id and the KEY_GENERATE instruction its receipt names.
+// PendingKey is a key a TEE was asked to generate: addKey's transaction, and the key id and
+// KEY_GENERATE instruction its receipt names.
 type PendingKey struct {
 	Wallet      common.Hash    `json:"wallet"`
 	TEE         common.Address `json:"tee"`

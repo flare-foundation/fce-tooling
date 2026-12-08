@@ -110,7 +110,6 @@ func (c *checker) run(ctx context.Context, fixtures []Fixture, postWait time.Dur
 	check := func(name string, f func(name string) verdict) {
 		results = append(results, f(name).result(name))
 	}
-	// a check of conventions only
 	advised := func(err error) verdict {
 		var v verdict
 		v.advise(err)

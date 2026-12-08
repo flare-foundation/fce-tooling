@@ -63,7 +63,8 @@ type recorder struct {
 }
 
 // send sends the transaction sign signs, unless *tx records one, and waits for
-// it. sign takes the nonce to sign with, nil for the next.
+// it. sign takes the nonce to sign with, nil for the next. A reverted one is
+// forgotten, so a rerun sends a new one.
 func (r recorder) send(ctx context.Context, what string, tx **common.Hash, sign func(nonce *uint64) (*types.Transaction, error)) (*types.Receipt, error) {
 	var nonce *uint64
 	if *tx != nil {

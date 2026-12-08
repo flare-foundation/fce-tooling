@@ -132,7 +132,6 @@ func configResults(c imageConfig, epoch int64, epochErr error) (res []Result, t 
 		k, v, _ := strings.Cut(kv, "=")
 		env[k] = v
 	}
-	// value shows an unset variable as unset, a set one quoted
 	value := func(name string) string {
 		if v, set := env[name]; set {
 			return strconv.Quote(v)

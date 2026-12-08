@@ -79,8 +79,8 @@ func (ws *walletSession) restore(ctx context.Context, id *big.Int, wallet *commo
 	return ws.describe(ctx, os.Stdout, walletID, "")
 }
 
-// ref is the machine flag name's value v names: a TEE's address, or the -name
-// of a machine fce runs, stack.Default for the one run without.
+// ref is the machine v names, for flag name: a TEE address, or the -name of a
+// machine fce runs (stack.Default for the unnamed one).
 func (ws *walletSession) ref(ctx context.Context, id *big.Int, name, v string) (machineTarget, error) {
 	if common.IsHexAddress(v) {
 		a := common.HexToAddress(v)
@@ -188,7 +188,7 @@ func (ws *walletSession) activePaths(ctx context.Context, id *big.Int) (uint64, 
 	if err != nil {
 		return 0, nil, fmt.Errorf("reading the machine path lists: %w", err)
 	}
-	// active is the highest signed: no getter that doesn't revert without one
+	// active is the highest signed: its getter reverts when none is
 	for n := count.Uint64(); n > 0; n-- {
 		list, err := ws.mpm.GetMachinePathList(call, id, new(big.Int).SetUint64(n))
 		if err != nil {

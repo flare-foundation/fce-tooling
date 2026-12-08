@@ -19,9 +19,9 @@ type Lock struct {
 	f *os.File
 }
 
-// TryLock takes the lock on the record at path, a file in dir named after the
-// record's absolute path, without waiting: ErrLocked, naming the holder's pid,
-// if another process holds it.
+// TryLock takes the record's lock, a file in dir named after path's absolute
+// path, without waiting. If another process holds it, it fails with ErrLocked,
+// naming that process's pid.
 func TryLock(dir, path string) (*Lock, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -51,7 +51,7 @@ func TryLock(dir, path string) (*Lock, error) {
 	}
 	// the pid, for the next one's message
 	if err := f.Truncate(0); err == nil {
-		_, _ = f.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0) // the pid is only a hint
+		_, _ = f.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0)
 	}
 	return &Lock{f: f}, nil
 }

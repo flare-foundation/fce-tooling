@@ -18,8 +18,7 @@
 In production, a Safe or a contract holds the extension's roles and makes their calls itself; the scaffold's [docs/owners.md](https://github.com/flare-foundation/fce-go-scaffold/blob/main/docs/owners.md) describes how.
 
 > **Work in progress.**
-> So far it checks and builds extensions: conformance, the image, its reproducibility and the image checks; it encrypts secrets to a TEE; it deploys and registers extensions on a chain; it runs a test machine of an extension and sends it instructions and direct actions; and it sets up wallets whose keys that machine, or another of the extension's, holds.
-> It also copies a wallet key from one machine to another, directly; restoring one from the data providers' backup comes later.
+> Restoring a wallet key from the data providers' backup, when no machine holds it any more, comes later.
 
 ## Install
 
@@ -78,7 +77,9 @@ The fork's `fce-version` file names the `fce` versions it works with, as a versi
 - `fce add-version` builds the image with `make image` and allows its config digest, under the image's version label, on the platforms `-platform` names, such as `GCP_AMD_SEV`.
   The fork must have no uncommitted changes, so others can rebuild the image; that is a recommendation.
   `-test` allows fcc-node's fixed test code hash on `TEST_PLATFORM` instead, for a machine in test mode; that hash says nothing about the code.
-  Its machines have no TEE and their operators hold their keys, yet contracts accept their signatures: use it on an extension real users don't use, or disable it, `fce disable-version -test`, before they arrive; `fce add-version -test` and `fce status` warn.
+  Its machines have no TEE and their operators hold their keys, yet contracts accept their signatures.
+  Use it on an extension real users don't use, or disable it, `fce disable-version -test`, before they arrive.
+  `fce add-version -test` and `fce status` warn about it.
 - `fce governance` sets the signers that govern the extension's machines, and how many of them an action needs; a machine's `GOVERNANCE_*` settings must match them.
 - `fce disable-version` disables a code hash, `-hash` or `-test`, on all its platforms or those `-platform` names, and pauses its machines in production there.
   It is for good: the registry can't enable a code hash again, nor allow it as a new version.
@@ -302,7 +303,9 @@ fce wallet add-key -chain coston2 -account <name> [-tee <address>] ./examples/wa
 fce wallet enable -chain coston2 -account <name> [-threshold n] ./examples/wallets
 ```
 
-1. `create` lets the account own the extension's wallet projects and the extension use `EVM` keys, two calls only the extension's owner may make; creates the extension's wallet project, once; then a wallet in it, sets the account as its admin, confirms it and closes its initialization.
+1. `create` lets the account own the extension's wallet projects and the extension use `EVM` keys, two calls only the extension's owner may make.
+   It creates the extension's wallet project, once.
+   Then it creates a wallet in it, sets the account as its admin, confirms it and closes its initialization.
    Run again, it resumes the wallet being set up; once that one is enabled, it creates another.
 2. `add-key` has a machine generate a key, paying the `F_WALLET` `KEY_GENERATE` fee, waits for the machine's result, checks the TEE's signature over the key's proof, and confirms the key with it.
    The machine is the one `fce run -detach` started, or any machine of the extension in production that `-tee` names, run by hand or by another operator; fce reads its proxy's URL from the chain, and `-proxy` overrides it.
@@ -312,7 +315,9 @@ fce wallet enable -chain coston2 -account <name> [-threshold n] ./examples/walle
 `add-key` and `enable` work on the wallet `create` is setting up, or the one `-wallet` names.
 `fce wallet` alone runs all three for one key, on fce run's machine or `-tee`'s, for the project's first wallet.
 Each step is skipped when done, so run a command again after a failure: a rerun finishes what is left.
-If `fce wallet` alone finds the wallet it was setting up enabled already, by an earlier run cut short or outside fce, it shows it, forgets it and stops; with no wallet in progress, it stops if the project has an enabled wallet, so a rerun never pays for a second; `fce wallet create` starts another.
+If `fce wallet` alone finds the wallet it was setting up enabled already, by an earlier run cut short or outside fce, it shows it, forgets it and stops.
+With no wallet in progress, it stops if the project has an enabled wallet, so a rerun never pays for a second.
+`fce wallet create` starts another.
 
 A key the machine failed to generate, with a result the TEE signed, is forgotten, and a rerun asks for a new one, paying the fee again.
 If the machine's proxy says the data providers declined the instruction instead, fce keeps the key, since that answer carries no TEE signature and a proxy can fake it; `-retry` gives it up and asks for a new one, paying the fee again.
@@ -339,7 +344,8 @@ It copies every key of the wallet `-from` holds and `-to` doesn't, or the one `-
 
 1. The machine path list: the extension's active list must allow `-from` → `-to`.
    If it doesn't, fce makes a new one of the active list's paths and that pair, finalizes it, and signs it.
-   The list counts only signatures of signers of the governances its machines registered with: before it sends anything, fce refuses unless the account is a signer of one of them, and names those it isn't a signer of.
+   The list counts only signatures of signers of the governances its machines registered with.
+   Before it sends anything, fce refuses unless the account is a signer of one of them, and names those it isn't a signer of.
    fce keeps the paths it adds in the deployment record, and finalizes and signs the list only while it holds exactly those, over a message hash fce computes itself and checks against the chain's.
    If someone else changed the list, fce leaves it unsigned and forgets it: run `fce wallet restore` again to make a new one.
    If the list needs more signatures, with a threshold above 1 or a governance the account isn't a signer of, fce exits listing each governance's signatures and threshold: its other signers call `signMachinePathList`, then run `fce wallet restore` again.
@@ -351,7 +357,6 @@ It copies every key of the wallet `-from` holds and `-to` doesn't, or the one `-
 
 Each step is kept in the deployment record until done, its transactions included, so a rerun resumes it and waits for a transaction still pending rather than sending it again; `fce status` shows the active list.
 The record forgets a key's restore once its destination holds the key.
-Restoring a key from the data providers' backup, when no machine holds it any more, comes later.
 
 A test machine, such as fce run's, has no TEE, and its operator can read its memory, the wallet key included: use a wallet with a key on one for tests only, never for funds or secrets of value.
 
@@ -375,10 +380,4 @@ A recommendation fails too, unless the developer turns on the i-know-what-im-doi
 - `make test-fork`: deploy, add-version, governance, disable-version, status, send, wallet up to its keys, and restore's and stop's refusals on an anvil fork of Coston2, and the launcher mirror.
 - `make test-live`: deploy, run, send, direct and stop the template on Coston2, with real funds.
 
-Requirements: Go 1.27.4 or higher, and gcc for the cgo run.
-The runner's tests use the scaffold's library, at the version `go.mod` requires, as their reference extension.
-`make test-fork` and `make test-live` need a scaffold checkout, `FCE_SCAFFOLD`: the module `go.mod` requires has no `launcher/`.
-`make test-fork` registers that checkout's extensions on a fork, and checks that `launcher/` here equals the checkout's, so it also needs Foundry (anvil and forge), Docker and the network; `FCE_FORK_URL` overrides the chain.
-`make test-live` sends real transactions on Coston2, deploying the checkout's template each time: it needs a funded keystore account, `FCE_LIVE_KEYSTORE`, and its password file, `FCE_LIVE_PASSWORD_FILE`; fcc-proxy reads Coston2's public RPC, or the indexer database `FCE_LIVE_INDEXER_DB` names, a file as `fce run` takes.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+[CONTRIBUTING.md](CONTRIBUTING.md#setting-the-environment) lists what they need; read it before opening a pull request.
