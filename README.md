@@ -30,7 +30,7 @@ go install ./cmd/fce
 
 It puts `fce` in `GOBIN`, or `GOPATH/bin` when that is unset; keep that directory on your `PATH`.
 `make install` runs the same command.
-Built at a tag such as `v0.2.0` with no local changes, `fce` is that release; built anywhere else, it is a development build, which a fork's `fce-version` accepts with a warning.
+Built at a tag such as `v0.0.3` with no local changes, `fce` is that release; built anywhere else, it is a development build, which a fork's `fce-version` accepts with a warning.
 Install `fce` only from Flare's official repository, or read the code of any other copy before you install it.
 `fce` sends transactions signed with the keystore you give it, so a modified build can spend that account's funds.
 
@@ -61,7 +61,8 @@ fce version
 ```
 
 Each `dir` is an extension directory in a scaffold fork, such as `./template`.
-The fork's `fce-version` file names the `fce` versions it works with, as a version prefix such as `v0.2`; `fce` refuses a fork that names another, and a development build only warns.
+The fork's `fce-version` file names the `fce` versions it works with: a version such as `v0.0.3`, or a prefix such as `v1.2` for every v1.2.x.
+`fce` refuses a fork that names another, and a development build only warns.
 
 - `fce conformance` builds the extension as its image does, or runs the command after `--`, starts it against a fake sign port, sends it each fixture as fcc-node would, runs the checks every extension must pass, and stops it with SIGTERM.
   The fixture format and the rules are in the scaffold's `docs/extension-contract.md`.

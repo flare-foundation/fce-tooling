@@ -14,11 +14,12 @@
 
 ### Changed
 
-- fcc-node v0.1.0 replaces tee-node v0.0.30, and fcc-proxy v0.1.0 replaces tee-proxy v0.0.27: `fce` speaks fcc-node's wire format, so it checks and runs forks of scaffold v0.0.2, whose `fce-version` names `v0.2`.
+- fcc-node v0.1.0 replaces tee-node v0.0.30, and fcc-proxy v0.1.0 replaces tee-proxy v0.0.27: `fce` speaks fcc-node's wire format, so it checks and runs forks of scaffold v0.0.3, whose `fce-version` names `v0.0.3`.
 - `fce send` and `fce run` report an instruction the data providers declined instead of a bad signature.
 - `fce run` opens the quick tunnel again when trycloudflare refuses it, up to five times, also when cloudflared exits just after logging the refusal.
 - Waits for a machine's results poll on through connection errors and 5xx answers, such as a tunnel's 502.
 - `fce` warns about a machine of the extension whose `state.json` it can't read, instead of skipping it.
 - `fce deploy`, `add-version`, `governance` and `disable-version` lock the deployment record too, and `fce deploy` records the register transaction, signed, before sending it, so a rerun never registers a second extension.
+- A fork's `fce-version` may name an exact version, such as `v0.0.3`, as well as a prefix; one with a leading zero, which no release matches, is refused.
 - `fce encrypt -pubkey` takes hex without `0x`, or with `0X`, too, and `fce wallet` prints public keys with it.
 - `fce conformance` closes its own idle connections before the SIGTERM: a spare one held up the extension's shutdown, failing "exit code 0 after SIGTERM" now and then.

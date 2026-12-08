@@ -33,11 +33,21 @@ func TestFind(t *testing.T) {
 	_, err = Find(t.TempDir())
 	require.ErrorContains(t, err, "no "+VersionFile)
 
-	bad := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(bad, VersionFile), []byte(">=0.1"), 0o644))
-	require.NoError(t, os.Mkdir(filepath.Join(bad, "template"), 0o755))
-	_, err = Find(filepath.Join(bad, "template"))
-	require.ErrorContains(t, err, "not a version prefix")
+	for _, want := range []string{"v0", "v0.1", "v0.0.3", "v10.20.30"} {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, VersionFile), []byte(want+"\n"), 0o644))
+		require.NoError(t, os.Mkdir(filepath.Join(dir, "template"), 0o755))
+		e, err := Find(filepath.Join(dir, "template"))
+		require.NoError(t, err, want)
+		assert.Equal(t, want, e.Want)
+	}
+	for _, want := range []string{">=0.1", "0.0.3", "v", "v0.02", "v01", "v0.0.3.1", "v0.0.3-rc.1", "v0.0.3 v0.0.4"} {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, VersionFile), []byte(want), 0o644))
+		require.NoError(t, os.Mkdir(filepath.Join(dir, "template"), 0o755))
+		_, err := Find(filepath.Join(dir, "template"))
+		require.ErrorContains(t, err, "is not a version", want)
+	}
 }
 
 func TestCheck(t *testing.T) {
@@ -58,6 +68,13 @@ func TestCheck(t *testing.T) {
 		{"v0.1", "v0.3.0-rc.1.0.20261008140503-5c8325c938cf", true, true},
 		{"v0.1", "(devel)", true, true},
 		{"v0.1", "v0.2.0+dirty", true, true},
+		{"v0.0.3", "v0.0.3", true, false},
+		{"v0.0.3", "v0.0.3-rc.1", true, false},
+		{"v0.0.3", "v0.0.2", false, false},
+		{"v0.0.3", "v0.0.4", false, false},
+		{"v0.0.3", "v0.0.30", false, false},
+		{"v0.0.3", "v0.0.4-0.20261208140503-5c8325c938cf", true, true},
+		{"v0.2", "v0.0.2", false, false},
 	}
 	for _, tt := range tests {
 		warn, err := Check(tt.want, tt.version)
