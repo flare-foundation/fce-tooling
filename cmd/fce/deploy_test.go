@@ -172,7 +172,7 @@ func TestFork(t *testing.T) {
 	assert.Equal(t, string(before), string(after), "finished from the output and the receipt")
 	assert.NoFileExists(t, out)
 
-	// a register that reverted is forgotten, so the next deploy sends it again
+	// a recorded register that reverted fails deploy and is forgotten, so the next deploy sends a new one
 	cl, err := ethclient.Dial(rpc)
 	require.NoError(t, err)
 	defer cl.Close()

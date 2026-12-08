@@ -298,19 +298,55 @@ func TestRecorder(t *testing.T) {
 		assert.Contains(t, r.rec.SignedTxs, *tx)
 	})
 
-	t.Run("a refused one whose nonce is used is forgotten", func(t *testing.T) {
+	t.Run("a refused one whose nonce is used and has no receipt is kept", func(t *testing.T) {
 		t.Parallel()
-		c, r, _, signs := setup()
+		c, r, saves, signs := setup()
 		sign := signWith(c, signs)
 		c.onSend = func(t2 *types.Transaction) {
-			// another took its nonce just now
+			// its nonce used just now, by it or another: a lagging node can't tell
 			c.nonces[from] = t2.Nonce() + 1
 		}
 		var tx *common.Hash
 		_, err := r.send(ctx, "x", &tx, sign)
 		require.ErrorContains(t, err, "nonce too low")
-		assert.Nil(t, tx)
-		assert.Nil(t, r.rec.SignedTxs)
+		require.ErrorContains(t, err, "on an explorer")
+		require.NotNil(t, tx)
+		assert.Contains(t, r.rec.SignedTxs, *tx)
+		assert.Equal(t, 1, *saves, "only the save before sending")
+	})
+
+	t.Run("a refused one the chain can't be asked about is kept", func(t *testing.T) {
+		t.Parallel()
+		c, r, _, signs := setup()
+		c.onSend = func(t2 *types.Transaction) {
+			c.refuse[t2.Hash()] = errors.New("timeout")
+			c.lookupOK = false
+		}
+		var tx *common.Hash
+		_, err := r.send(ctx, "x", &tx, signWith(c, signs))
+		require.ErrorContains(t, err, "unreachable")
+		require.NotNil(t, tx)
+		assert.Contains(t, r.rec.SignedTxs, *tx)
+	})
+
+	t.Run("one refused again the chain can't be asked about is kept", func(t *testing.T) {
+		t.Parallel()
+		c, r, saves, signs := setup()
+		tx := recorded(c, r, signs)
+		h := *tx
+		c.onSend = func(t2 *types.Transaction) {
+			// accepted, maybe, but the answer and the lookup after it fail
+			c.refuse[t2.Hash()] = errors.New("timeout")
+			c.lookupOK = false
+		}
+		before := *saves
+		_, err := r.send(ctx, "x", &tx, signWith(c, signs))
+		require.ErrorContains(t, err, "unreachable")
+		require.ErrorContains(t, err, "run this again")
+		assert.Equal(t, h, *tx, "kept")
+		assert.Contains(t, r.rec.SignedTxs, h)
+		assert.Equal(t, before, *saves)
+		assert.Equal(t, 1, *signs, "not signed anew")
 	})
 
 	t.Run("a reverted one is forgotten", func(t *testing.T) {

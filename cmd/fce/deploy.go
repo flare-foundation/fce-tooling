@@ -74,6 +74,7 @@ func openSession(ctx context.Context, f chainFlags, dirs []string, signs bool) (
 	if s.c, err = chain.Dial(ctx, f.chain, f.rpc); err != nil {
 		return nil, err
 	}
+	rpcURLs.Store(s.c.RPC, true)
 	fmt.Printf("chain %s (%s), FlareTeeManager %s\n", s.c.Name, s.c.ID, s.c.Manager)
 	s.path = record.Path(s.ext.Root, s.ext.Dir, s.c.Name)
 	if s.rec, err = record.Load(s.path); err != nil {

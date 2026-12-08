@@ -299,6 +299,41 @@ func (ws *walletSession) samePaths(nonce uint64, got, want []machinePath) error 
 	return fmt.Errorf("machine path list %d holds %d paths, not the %d fce added: %w; fce leaves it unsigned, run this again to make a new list", nonce, len(got), len(want), errPathsChanged)
 }
 
+// errBaseMoved means the active machine path list isn't the one a pending list's paths start with.
+var errBaseMoved = errors.New("a newer list is active")
+
+// checkBase fails unless active, the active list's nonce, is the one pp's paths
+// start with, or pp's own.
+func checkBase(pp *record.PendingPaths, active uint64) error {
+	if pp.Base != nil && *pp.Base == active || pp.Nonce != nil && *pp.Nonce == active {
+		return nil
+	}
+	base := "an older list"
+	if pp.Base != nil {
+		base = fmt.Sprintf("list %d", *pp.Base)
+	}
+	return fmt.Errorf("its paths start with %s's, but list %d is active: %w", base, active, errBaseMoved)
+}
+
+// sameBase is checkBase for the record's pending list and the active one,
+// forgetting the pending list on a mismatch.
+func (ws *walletSession) sameBase(ctx context.Context, id *big.Int) error {
+	pp := ws.rec.MachinePaths
+	active, _, err := ws.activePaths(ctx, id)
+	if err != nil {
+		return err
+	}
+	err = checkBase(pp, active)
+	if err == nil {
+		return nil
+	}
+	ws.rec.MachinePaths = nil
+	if serr := ws.save(); serr != nil {
+		return serr
+	}
+	return fmt.Errorf("machine path list %d: %w; fce leaves it unsigned, run this again to make a new list", *pp.Nonce, err)
+}
+
 // newPaths makes, signs and activates a machine path list of the active one's
 // paths and from → to, resuming the one an earlier run left in the record.
 // The record keeps those paths: fce finalizes and signs no list that holds others.
@@ -328,10 +363,11 @@ func (ws *walletSession) newPaths(ctx context.Context, id *big.Int, from, to com
 	}
 	// fixed once adding them is sent
 	if !added && pp.AddTx == nil {
-		_, active, err := ws.activePaths(ctx, id)
+		base, active, err := ws.activePaths(ctx, id)
 		if err != nil {
 			return 0, err
 		}
+		pp.Base = &base
 		pp.Paths = nil
 		for _, p := range append(active, machinePath{SourceTeeIds: []common.Address{from}, DestinationTeeIds: []common.Address{to}}) {
 			pp.Paths = append(pp.Paths, recordPath(p))
@@ -388,6 +424,9 @@ func (ws *walletSession) newPaths(ctx context.Context, id *big.Int, from, to com
 		return 0, fmt.Errorf("reading machine path list %d: %w", nonce, err)
 	}
 	if !finalized {
+		if err := ws.sameBase(ctx, id); err != nil {
+			return 0, err
+		}
 		if err := ws.checkInvolved(ctx, id, nonce, list.InvolvedGovernanceHashes); err != nil {
 			return 0, err
 		}
@@ -544,6 +583,9 @@ func (ws *walletSession) signPaths(ctx context.Context, id *big.Int, pp *record.
 		stepOK("machine paths", "list %d signed (already)", nonce)
 		return nil
 	}
+	if err := ws.sameBase(ctx, id); err != nil {
+		return err
+	}
 	eth := accounts.TextHash(h[:])
 	if signedBy(list.Signatures, eth, ws.w.Address) {
 		stepOK("machine paths", "list %d signed by %s (already)", nonce, ws.w.Address)
@@ -663,7 +705,8 @@ func (ws *walletSession) waitPaths(ctx context.Context, nonce uint64, timeout ti
 }
 
 // pruneRestores forgets the pending restores that are done, their destination
-// holding the key, or can no longer finish, a TEE of theirs no longer in production.
+// holding the key, or can no longer finish, a TEE of theirs banned. A TEE
+// suspended or paused may return to production, so its restore is kept.
 func (ws *walletSession) pruneRestores(ctx context.Context) error {
 	p := ws.rec.WalletProject
 	call := ws.call(ctx)
@@ -677,19 +720,25 @@ func (ws *walletSession) pruneRestores(ctx context.Context) error {
 			fmt.Printf("      forgetting wallet %s's key %d from TEE %s to TEE %s: TEE %s holds it\n", r.Wallet, r.KeyID, r.From, r.To, r.To)
 			continue
 		}
-		gone := ""
+		banned, away := "", ""
 		for _, t := range []common.Address{r.From, r.To} {
 			s, err := ws.mm.GetTeeMachineStatus(call, t)
 			if err != nil {
 				return fmt.Errorf("reading TEE %s's status: %w", t, err)
 			}
-			if s != statusProduction && gone == "" {
-				gone = fmt.Sprintf("TEE %s is %s", t, machineStatus(s))
+			switch {
+			case s == statusBanned && banned == "":
+				banned = fmt.Sprintf("TEE %s is banned", t)
+			case s != statusProduction && s != statusBanned && away == "":
+				away = fmt.Sprintf("TEE %s is %s", t, machineStatus(s))
 			}
 		}
-		if gone != "" {
-			fmt.Printf("      forgetting wallet %s's key %d from TEE %s to TEE %s: %s\n", r.Wallet, r.KeyID, r.From, r.To, gone)
+		switch {
+		case banned != "":
+			fmt.Printf("      forgetting wallet %s's key %d from TEE %s to TEE %s: %s\n", r.Wallet, r.KeyID, r.From, r.To, banned)
 			continue
+		case away != "":
+			fmt.Printf("      keeping wallet %s's key %d from TEE %s to TEE %s for later: %s, and may return to production\n", r.Wallet, r.KeyID, r.From, r.To, away)
 		}
 		kept = append(kept, r)
 	}

@@ -107,7 +107,7 @@ The deployer owns the contracts and the extension.
 
 fce keeps what it did in the extension's deployment record, `<dir>/deployments/<chain>.json`: the chain, FlareTeeManager, the contracts, the extension id, the versions it allowed, each with the commit its image was built from, the governance, and the wallet project with what `fce wallet` hasn't finished.
 Commit it: it publishes the extension's addresses with its code, and the next commands read it.
-A command that writes it, `deploy`, `add-version`, `governance`, `disable-version` or a wallet command, holds its lock until it ends, and fails at once if another fce holds it.
+A command that writes it, `deploy`, `add-version`, `governance`, `disable-version` or a wallet command, holds its lock until it ends, and fails at once if another fce holds it; the lock works on Unix only, macOS included.
 On anvil the record is `anvil-<chain>.json`, which the scaffold's `.gitignore` leaves out.
 
 `fce deploy` runs `forge soldeer install`, then the extension's scripts in `<dir>/contracts`, with these variables:
@@ -348,7 +348,7 @@ It copies every key of the wallet `-from` holds and `-to` doesn't, or the one `-
    The list counts only signatures of signers of the governances its machines registered with.
    Before it sends anything, fce refuses unless the account is a signer of one of them, and names those it isn't a signer of.
    fce keeps the paths it adds in the deployment record, and finalizes and signs the list only while it holds exactly those, over a message hash fce computes itself and checks against the chain's.
-   If someone else changed the list, fce leaves it unsigned and forgets it: run `fce wallet restore` again to make a new one.
+   If someone else changed the list, or a newer list became active since fce took its paths, fce leaves it unsigned and forgets it: run `fce wallet restore` again to make a new one.
    If the list needs more signatures, with a threshold above 1 or a governance the account isn't a signer of, fce exits listing each governance's signatures and threshold: its other signers call `signMachinePathList`, then run `fce wallet restore` again.
    Then it waits until both machines' nodes have the list, which their proxies forward from the chain.
 2. `directBackup`, paying the `KEY_DIRECT_BACKUP` fee: the source encrypts the key to the destination's TEE key and signs it; fce checks that signature.
@@ -357,7 +357,7 @@ It copies every key of the wallet `-from` holds and `-to` doesn't, or the one `-
 4. `confirmKey` with the destination's signed proof, so instructions for the key reach it too.
 
 Each step is kept in the deployment record until done, its transactions included, so a rerun resumes it and waits for a transaction still pending rather than sending it again; `fce status` shows the active list.
-The record forgets a key's restore once its destination holds the key.
+The record forgets a key's restore once its destination holds the key, or once either machine is banned; a machine suspended or paused may return to production, so its restore is kept.
 
 A test machine, such as fce run's, has no TEE, and its operator can read its memory, the wallet key included: use a wallet with a key on one for tests only, never for funds or secrets of value.
 

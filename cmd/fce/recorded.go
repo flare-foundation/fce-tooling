@@ -81,8 +81,14 @@ func (r recorder) send(ctx context.Context, what string, tx **common.Hash, sign 
 		if err := r.keep(tx, t); err != nil {
 			return nil, err
 		}
-		if err := r.b.SendTransaction(ctx, t); err != nil && !r.known(ctx, t.Hash()) {
-			return nil, r.unsent(ctx, what, tx, t, err)
+		if err := r.b.SendTransaction(ctx, t); err != nil {
+			known, kerr := r.known(ctx, t.Hash())
+			if kerr != nil {
+				return nil, fmt.Errorf("%s: sending transaction %s: %w; looking it up: %w; run this again", what, t.Hash(), err, kerr)
+			}
+			if !known {
+				return nil, r.unsent(ctx, what, t, err)
+			}
 		}
 	}
 	rc, err := r.wait(ctx, **tx)
@@ -137,19 +143,25 @@ func (r recorder) resume(ctx context.Context, what string, tx **common.Hash) (*u
 		if !errors.Is(err, ethereum.NotFound) {
 			return nil, fmt.Errorf("%s: reading transaction %s's receipt: %w", what, h, err)
 		}
-		return nil, fmt.Errorf("%s: transaction %s isn't on chain, but its nonce %d is used, so fce won't send another: if %s never went through, delete its hash from %s, then run this again", what, h, t.Nonce(), h, r.path)
+		return nil, fmt.Errorf("%s: %w", what, r.nonceTaken(t))
 	}
 	if from != r.from {
 		return nil, fmt.Errorf("%s: transaction %s, not sent yet, is %s's; sign with that account", what, h, from)
 	}
-	if err := r.b.SendTransaction(ctx, t); err == nil || r.known(ctx, h) {
-		fmt.Printf("      %s: sent transaction %s again\n", what, h)
-		return nil, nil
+	if serr := r.b.SendTransaction(ctx, t); serr != nil {
+		known, err := r.known(ctx, h)
+		if err != nil {
+			return nil, fmt.Errorf("%s: sending transaction %s again: %w; looking it up: %w; run this again", what, h, serr, err)
+		}
+		if !known {
+			delete(r.rec.SignedTxs, h)
+			*tx = nil
+			n := t.Nonce()
+			return &n, nil
+		}
 	}
-	delete(r.rec.SignedTxs, h)
-	*tx = nil
-	n := t.Nonce()
-	return &n, nil
+	fmt.Printf("      %s: sent transaction %s again\n", what, h)
+	return nil, nil
 }
 
 // nonceUsed reports whether from's mined transactions used t's nonce.
@@ -161,24 +173,34 @@ func (r recorder) nonceUsed(ctx context.Context, from common.Address, t *types.T
 	return n > t.Nonce(), nil
 }
 
-// known reports whether the chain knows transaction h, pending or mined.
-func (r recorder) known(ctx context.Context, h common.Hash) bool {
+// known reports whether the chain knows transaction h, pending or mined; only
+// NotFound means it doesn't.
+func (r recorder) known(ctx context.Context, h common.Hash) (bool, error) {
 	_, _, err := r.b.TransactionByHash(ctx, h)
-	return err == nil
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, ethereum.NotFound):
+		return false, nil
+	}
+	return false, err
 }
 
-// unsent is the error for t, which the chain didn't take: forgotten if its nonce
-// is used, so it can never be mined; kept otherwise, to send again.
-func (r recorder) unsent(ctx context.Context, what string, tx **common.Hash, t *types.Transaction, sendErr error) error {
+// unsent is the error for t, which the chain didn't take; t stays recorded, as
+// a lagging node may not know it yet.
+func (r recorder) unsent(ctx context.Context, what string, t *types.Transaction, sendErr error) error {
 	if used, err := r.nonceUsed(ctx, r.from, t); err == nil && used {
 		if _, err := r.b.TransactionReceipt(ctx, t.Hash()); errors.Is(err, ethereum.NotFound) {
-			if err := r.forget(tx, true); err != nil {
-				return err
-			}
-			return fmt.Errorf("%s: sending: %w", what, sendErr)
+			return fmt.Errorf("%s: sending transaction %s: %w; %w", what, t.Hash(), sendErr, r.nonceTaken(t))
 		}
 	}
 	return fmt.Errorf("%s: sending transaction %s: %w; run this again to send it again", what, t.Hash(), sendErr)
+}
+
+// nonceTaken is the error for t, recorded, not on chain, its nonce used.
+func (r recorder) nonceTaken(t *types.Transaction) error {
+	h := t.Hash()
+	return fmt.Errorf("transaction %s isn't on chain, but its nonce %d is used, so fce won't send another. That nonce may have gone to %s itself, which a node may not show yet, or to an earlier attempt of it. Look up the account's transaction with nonce %d on an explorer: if it is an earlier attempt, put its hash in place of %s's in %s and delete %s's signedTxs entry; if it is neither, delete %s's hash and its signedTxs entry; then run this again", h, t.Nonce(), h, t.Nonce(), h, r.path, h, h)
 }
 
 // keep records t in *tx, with its signed bytes, and saves the record.

@@ -391,15 +391,44 @@ func (s Stack) Port(ctx context.Context) (int, error) {
 	return strconv.Atoi(p)
 }
 
+// container is a stack's container, as docker compose ps lists it.
+type container struct {
+	Service, State string
+	ExitCode       int
+}
+
 // Exited is the services that stopped, each with its exit code.
 func (s Stack) Exited(ctx context.Context) (map[string]int, error) {
+	cs, err := s.containers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	exited := map[string]int{}
+	for _, c := range cs {
+		if c.State == "exited" || c.State == "dead" {
+			exited[c.Service] = c.ExitCode
+		}
+	}
+	return exited, nil
+}
+
+// Live reports whether the stack has containers, none of them stopped.
+func (s Stack) Live(ctx context.Context) (bool, error) {
+	if _, err := os.Stat(filepath.Join(s.Dir, "compose.json")); err != nil {
+		return false, nil
+	}
+	cs, err := s.containers(ctx)
+	if err != nil {
+		return false, err
+	}
+	return len(cs) > 0 && !slices.ContainsFunc(cs, func(c container) bool { return c.State == "exited" || c.State == "dead" }), nil
+}
+
+// containers is the stack's containers, stopped ones included.
+func (s Stack) containers(ctx context.Context) ([]container, error) {
 	out, err := s.cmd(ctx, "ps", "--all", "--format", "json").Output()
 	if err != nil {
 		return nil, fmt.Errorf("docker compose ps: %w", err)
-	}
-	type container struct {
-		Service, State string
-		ExitCode       int
 	}
 	var cs []container
 	if bytes.HasPrefix(bytes.TrimSpace(out), []byte("[")) {
@@ -417,13 +446,7 @@ func (s Stack) Exited(ctx context.Context) (map[string]int, error) {
 			cs = append(cs, c)
 		}
 	}
-	exited := map[string]int{}
-	for _, c := range cs {
-		if c.State == "exited" || c.State == "dead" {
-			exited[c.Service] = c.ExitCode
-		}
-	}
-	return exited, nil
+	return cs, nil
 }
 
 // Logs writes the services' logs to w, their last tail lines, following them until ctx ends if follow.

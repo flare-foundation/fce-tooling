@@ -342,15 +342,29 @@ func (s *session) preflight(ctx context.Context, id *big.Int, relax bool) (*gove
 	if err != nil {
 		return nil, err
 	}
+	// a stack gone with its containers, after a reboot say, leaves its machine in production
+	var live []common.Address
+	for _, r := range rs {
+		if r.State.TeeID == nil {
+			continue
+		}
+		ok, err := r.Live(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			live = append(live, *r.State.TeeID)
+		}
+	}
 	var others []common.Address
 	for _, t := range active.TeeIds {
-		if !slices.ContainsFunc(rs, func(r stack.Running) bool { return r.State.TeeID != nil && *r.State.TeeID == t }) {
+		if !slices.Contains(live, t) {
 			others = append(others, t)
 		}
 	}
 	var advice error
 	if len(others) > 0 {
-		advice = fmt.Errorf("%s in production, not run by fce here: sends can be routed to it, and a machine no longer running never answers; its owner pauses it with MachineManager.pause",
+		advice = fmt.Errorf("%s in production, not run by fce here or its stack down: sends can be routed to it, and a machine no longer running never answers; its owner pauses it with MachineManager.pause",
 			joinAddresses(others))
 	}
 	if t := printChecks([]check{{name: "no other machine of the extension is in production", advice: advice}}, relaxed(relax, s.ext)); !t.ok() {
@@ -469,7 +483,7 @@ func pollUntil(ctx context.Context, check func() error, deadline time.Time, inte
 	for {
 		done, err := f()
 		if err != nil && ctx.Err() == nil && machine.Transient(err) {
-			if msg := transientMessage(err); msg != warned {
+			if msg := redact(err); msg != warned {
 				fmt.Printf("WARN  %s; trying again\n", msg)
 				warned = msg
 			}
@@ -493,14 +507,6 @@ func pollUntil(ctx context.Context, check func() error, deadline time.Time, inte
 }
 
 var errTimeout = errors.New("timed out")
-
-// transientMessage is err without the URL a *url.Error quotes: an RPC's may carry an API key.
-func transientMessage(err error) string {
-	if ue, ok := errors.AsType[*url.Error](err); ok {
-		return ue.Op + ": " + ue.Err.Error()
-	}
-	return err.Error()
-}
 
 // waitInfo waits until the machine has the chain's current signing policy, then
 // checks what it will register with.

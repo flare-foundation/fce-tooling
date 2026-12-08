@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -48,6 +49,8 @@ type PendingPaths struct {
 		SourceTeeIds      []common.Address `json:"sourceTeeIds"`
 		DestinationTeeIds []common.Address `json:"destinationTeeIds"`
 	} `json:"paths,omitempty"`
+	// Base is the nonce of the active list Paths start with.
+	Base     *uint64      `json:"base,omitempty"`
 	CreateTx *common.Hash `json:"createTx,omitempty"`
 	// Nonce is the list's, from CreateTx's receipt.
 	Nonce      *uint64      `json:"nonce,omitempty"`
@@ -160,11 +163,35 @@ func (r *Record) Save(path string) error {
 		f.Close() //nolint:errcheck,gosec // the write failed already
 		return err
 	}
+	// synced: the record must outlive an OS crash after the send it precedes
+	if err := f.Sync(); err != nil {
+		f.Close() //nolint:errcheck,gosec // the sync failed already
+		return err
+	}
 	if err := f.Close(); err != nil {
 		return err
 	}
 	if err := os.Chmod(f.Name(), 0o644); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	if err := os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+// syncDir flushes dir's entries; Windows can't open a directory to sync it.
+func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	if err := d.Sync(); err != nil {
+		d.Close() //nolint:errcheck,gosec // the sync failed already
+		return err
+	}
+	return d.Close()
 }

@@ -19,18 +19,22 @@ type Lock struct {
 	f *os.File
 }
 
-// TryLock takes the record's lock, a file in dir named after path's absolute
-// path, without waiting. If another process holds it, it fails with ErrLocked,
-// naming that process's pid.
+// TryLock takes the record's lock, a file in dir named after the identity of
+// path's directory, which it creates, and path's name, without waiting. If
+// another process holds it, it fails with ErrLocked, naming that process's pid.
+// It locks only on Unix.
 func TryLock(dir, path string) (*Lock, error) {
-	abs, err := filepath.Abs(path)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	id, err := dirID(filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256([]byte(abs))
+	sum := sha256.Sum256([]byte(id + "/" + filepath.Base(path)))
 	// a file of its own: Save replaces the record's, and a lock with it
 	f, err := os.OpenFile(filepath.Join(dir, hex.EncodeToString(sum[:8])+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {

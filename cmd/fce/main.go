@@ -79,8 +79,8 @@
 // when done, so a rerun finishes what is left. The chain keeps the wallets, keys
 // and holders; the deployment record only what wallet sent and hasn't finished.
 //
-// A command that writes the deployment record holds its lock until it ends, and
-// fails if another fce holds it. A transaction whose result is only in its
+// A command that writes the deployment record holds its lock until it ends, and,
+// on Unix, fails if another fce holds it. A transaction whose result is only in its
 // receipt, such as register's, is recorded, signed, before it is sent, so a
 // rerun never sends it twice.
 package main
@@ -89,11 +89,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"runtime/debug"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/flare-foundation/fce-tooling/internal/fork"
@@ -236,7 +239,7 @@ func startErr(err error) int {
 		fmt.Fprintln(os.Stderr, usage)
 		return 2
 	}
-	fmt.Fprintln(os.Stderr, err)
+	fmt.Fprintln(os.Stderr, redact(err))
 	return 1
 }
 
@@ -294,8 +297,53 @@ func printChecks(checks []check, relaxed bool) tally {
 	return t
 }
 
-// indent aligns a multi-line message's continuation lines under its first.
-func indent(err error) string { return strings.ReplaceAll(err.Error(), "\n", "\n      ") }
+// indent aligns a multi-line message's continuation lines under its first; redacted.
+func indent(err error) string { return strings.ReplaceAll(redact(err), "\n", "\n      ") }
+
+// rpcURLs are the RPC URLs sessions dialed, which redact hides.
+var rpcURLs sync.Map
+
+// redact is err's message without the URLs its *url.Errors quote, or a session's
+// RPC URL, which a tool's output may echo: an RPC's may carry an API key.
+func redact(err error) string {
+	msg := err.Error()
+	for _, ue := range urlErrors(err) {
+		if ue.URL != "" {
+			msg = strings.ReplaceAll(msg, " "+strconv.Quote(ue.URL), "")
+			msg = strings.ReplaceAll(msg, ue.URL, "<url>")
+		}
+	}
+	rpcURLs.Range(func(k, _ any) bool {
+		if u := k.(string); u != "" { //nolint:forcetypeassert // only strings are stored
+			msg = strings.ReplaceAll(msg, u, "<rpc>")
+		}
+		return true
+	})
+	return msg
+}
+
+// urlErrors is every *url.Error in err's tree.
+func urlErrors(err error) []*url.Error {
+	var out []*url.Error
+	var walk func(error)
+	walk = func(e error) {
+		if ue, ok := e.(*url.Error); ok { //nolint:errorlint // walks the tree itself
+			out = append(out, ue)
+		}
+		switch u := e.(type) { //nolint:errorlint // walks the tree itself
+		case interface{ Unwrap() error }:
+			if w := u.Unwrap(); w != nil {
+				walk(w)
+			}
+		case interface{ Unwrap() []error }:
+			for _, w := range u.Unwrap() {
+				walk(w)
+			}
+		}
+	}
+	walk(err)
+	return out
+}
 
 // print prints the summary line.
 func (t tally) print() {

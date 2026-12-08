@@ -190,3 +190,32 @@ func TestUnsignedError(t *testing.T) {
 	assert.Contains(t, msg, g2.Hex()+": 0 of 1 signatures, "+account.Hex()+" isn't its signer")
 	assert.Contains(t, msg, g3.Hex()+": 0 of 3 signatures, approved by its Safe")
 }
+
+func TestCheckBase(t *testing.T) {
+	t.Parallel()
+	u := func(n uint64) *uint64 { return &n }
+	tests := []struct {
+		name   string
+		pp     record.PendingPaths
+		active uint64
+		ok     bool
+	}{
+		{"its base active", record.PendingPaths{Base: u(5), Nonce: u(7)}, 5, true},
+		{"none active, none was", record.PendingPaths{Base: u(0), Nonce: u(1)}, 0, true},
+		{"itself active", record.PendingPaths{Base: u(5), Nonce: u(7)}, 7, true},
+		{"a newer one active", record.PendingPaths{Base: u(5), Nonce: u(7)}, 6, false},
+		{"one newer than itself active", record.PendingPaths{Base: u(5), Nonce: u(7)}, 8, false},
+		{"no base, by an older fce", record.PendingPaths{Nonce: u(7)}, 5, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := checkBase(&tt.pp, tt.active)
+			if tt.ok {
+				assert.NoError(t, err)
+			} else {
+				assert.ErrorIs(t, err, errBaseMoved)
+			}
+		})
+	}
+}
