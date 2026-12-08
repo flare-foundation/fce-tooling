@@ -94,14 +94,22 @@ func Run(ctx context.Context, cfg Config) Report {
 		return Report{Err: err}
 	}
 
+	// the run's own: a spare connection it dialed but never used would hold up the extension's Shutdown for 5 s
+	tr := &http.Transport{}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Timeout: actionTimeout, Transport: tr}
+
 	var rep Report
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(extPort))
 	url := "http://" + addr
-	if err := p.waitReady(ctx, url, startup); err != nil {
+	if err := p.waitReady(ctx, client, url, startup); err != nil {
 		p.kill()
 		rep.Err = err
 	} else {
-		rep.Results = newChecker(url, node).run(ctx, cfg.Fixtures, postWait)
+		c := newChecker(url, node)
+		c.client = client
+		rep.Results = c.run(ctx, cfg.Fixtures, postWait)
+		tr.CloseIdleConnections()
 		var stopErr error
 		if rep.Err, stopErr = p.stop(ctx, addr, shutdown); rep.Err == nil {
 			rep.Results = append(rep.Results, Result{Name: "exit code 0 after SIGTERM", Advice: stopErr})
@@ -136,8 +144,7 @@ func start(command, env []string, out *bytes.Buffer) (*process, error) {
 	return p, nil
 }
 
-func (p *process) waitReady(ctx context.Context, url string, limit time.Duration) error {
-	client := &http.Client{Timeout: actionTimeout}
+func (p *process) waitReady(ctx context.Context, client *http.Client, url string, limit time.Duration) error {
 	deadline := time.After(limit)
 	for {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/state", nil)

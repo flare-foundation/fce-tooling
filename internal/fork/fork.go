@@ -11,13 +11,15 @@ import (
 	"strings"
 )
 
-// VersionFile, at a fork's root, names the fce versions the fork works with: a version prefix such as v0.1.
+// VersionFile, at a fork's root, names the fce versions the fork works with:
+// a version such as v0.0.3, or a prefix such as v1.2 for every v1.2.x.
 const VersionFile = "fce-version"
 
 // RelaxFile, in an extension's directory, turns on the i-know-what-im-doing mode for it; its text is the reason.
 const RelaxFile = "fce-i-know-what-im-doing"
 
-var prefixRE = regexp.MustCompile(`^v[0-9]+(\.[0-9]+)?$`)
+// prefixRE matches a version or a prefix of one; no leading zeros, as no Go module version has them.
+var prefixRE = regexp.MustCompile(`^v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){0,2}$`)
 
 // pseudoRE matches a pseudo-version, an untagged commit; as golang.org/x/mod/module.
 var pseudoRE = regexp.MustCompile(`^v[0-9]+\.(0\.0-|\d+\.\d+-([^+]*\.)?0\.)\d{14}-[A-Za-z0-9]+(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
@@ -28,7 +30,7 @@ type Extension struct {
 	Root string
 	// Dir is the extension's directory relative to Root, slash-separated, as the fork's Makefile names it.
 	Dir string
-	// Want is VersionFile's version prefix.
+	// Want is VersionFile's version or version prefix.
 	Want string
 	// Relaxed is set when the extension has RelaxFile; Reason is its text.
 	Relaxed bool
@@ -50,7 +52,7 @@ func Find(dir string) (Extension, error) {
 		if err == nil {
 			want := strings.TrimSpace(string(b))
 			if !prefixRE.MatchString(want) {
-				return Extension{}, fmt.Errorf("%s: %q is not a version prefix such as v0.1", filepath.Join(root, VersionFile), want)
+				return Extension{}, fmt.Errorf("%s: %q is not a version such as v0.0.3, or a prefix such as v1.2", filepath.Join(root, VersionFile), want)
 			}
 			rel, err := filepath.Rel(root, abs)
 			if err != nil {
@@ -82,13 +84,13 @@ func Find(dir string) (Extension, error) {
 // ErrUnsupported means the fork wants another fce version.
 var ErrUnsupported = errors.New("unsupported fce version")
 
-// Check reports whether fce at version, its module version, may run on a fork that wants the version prefix want;
-// a development build (untagged, modified or unversioned) may, with a warning.
+// Check reports whether fce at version, its module version, may run on a fork that wants want,
+// a version or a version prefix; a development build (untagged, modified or unversioned) may, with a warning.
 func Check(want, version string) (string, error) {
 	if version == "" || version == "(devel)" || strings.HasSuffix(version, "+dirty") || pseudoRE.MatchString(version) {
 		return fmt.Sprintf("fce %s is a development build; this fork wants fce %s", version, want), nil
 	}
-	if version != want && !strings.HasPrefix(version, want+".") {
+	if version != want && !strings.HasPrefix(version, want+".") && !strings.HasPrefix(version, want+"-") {
 		return "", fmt.Errorf("%w: fce is %s, this fork wants fce %s", ErrUnsupported, version, want)
 	}
 	return "", nil

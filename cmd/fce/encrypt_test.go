@@ -24,7 +24,9 @@ func pubkeyForms() []string {
 	return []string{
 		`{"x":"` + x.Hex() + `","y":"` + y.Hex() + `"}`,
 		xy,
+		xy[2:],
 		"0x04" + xy[2:],
+		"0X" + xy[2:],
 	}
 }
 

@@ -53,9 +53,8 @@ func TestFCCNodeEnv(t *testing.T) {
 	assert.Equal(t, strings.Split(string(m[1]), ","), fccNodeEnv)
 }
 
-// TestFCCNodeImageFiles lists what the pinned fcc-node's own image copies in, so a bump that adds a
-// file fails here: the scaffold's image has the binary as /app/fcc-node and leaves out the
-// certificate, which fcc-node v0.1.0 doesn't read.
+// TestFCCNodeImageFiles fails when an fcc-node bump changes what its image copies in. The
+// scaffold's ships only the binary, as /app/fcc-node: fcc-node v0.1.0 doesn't read the certificate.
 func TestFCCNodeImageFiles(t *testing.T) {
 	t.Parallel()
 	dir, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", fccNodeModule).Output()

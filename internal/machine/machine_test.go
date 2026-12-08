@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -171,4 +173,39 @@ func TestProxy(t *testing.T) {
 	_, err = p.Direct(ctx, "wrong", common.Hash{}, common.Hash{}, nil)
 	require.ErrorContains(t, err, "401 Unauthorized: unauthorized")
 	require.NotContains(t, err.Error(), "more")
+}
+
+func TestTransient(t *testing.T) {
+	t.Parallel()
+	codes := map[string]int{"/502": http.StatusBadGateway, "/429": http.StatusTooManyRequests, "/400": http.StatusBadRequest, "/404": http.StatusNotFound}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "x", codes[r.URL.Path])
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	call := func(path string) error {
+		return New(srv.URL, 5*time.Second).do(ctx, http.MethodGet, path, nil, nil, &struct{}{})
+	}
+	assert.True(t, Transient(call("/502")))
+	assert.True(t, Transient(call("/429")))
+	assert.False(t, Transient(call("/400")))
+	assert.False(t, Transient(call("/404")), "not found is no error to retry")
+
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	_, err := New(closed.URL, 5*time.Second).Info(ctx)
+	require.Error(t, err)
+	assert.True(t, Transient(err), "connection refused")
+
+	_, err = New("ftp://example.invalid", 5*time.Second).Info(ctx)
+	require.Error(t, err)
+	assert.False(t, Transient(err), "a bad URL")
+	assert.True(t, Transient(&url.Error{Op: "Get", URL: "x", Err: io.ErrUnexpectedEOF}))
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = New(srv.URL, 5*time.Second).Info(cancelled)
+	require.Error(t, err)
+	assert.False(t, Transient(err), "cancelled")
+	assert.False(t, Transient(nil))
 }

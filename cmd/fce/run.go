@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"math/big"
 	mrand "math/rand/v2"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ethereum/go-ethereum"
@@ -41,10 +43,14 @@ import (
 const (
 	statusInitialized = 1
 	statusProduction  = 2
+	statusBanned      = 5
 )
 
+// machineStatuses names MachineManager's machine statuses, by number.
+var machineStatuses = []string{"none", "initialized", "production", "suspended", "paused", "banned"}
+
 type runOpts struct {
-	indexerDB, url              string
+	indexerDB, url, name        string
 	port                        int
 	detach, relax, hostPlatform bool
 }
@@ -58,12 +64,55 @@ func runCmd(ctx context.Context, args []string) int {
 		fs.BoolVar(&o.detach, "detach", false, "return once the machine is in production; fce stop stops it")
 		fs.BoolVar(&o.hostPlatform, "host-platform", false, "leave the containers' platform to Docker, the host's or DOCKER_DEFAULT_PLATFORM's, instead of "+stack.Platform+"; fcc-proxy has no other build yet")
 		fs.BoolVar(&o.relax, relaxFlag, false, relaxUsage)
+		fs.StringVar(&o.name, "name", "", "a name for the machine, to run more than one of the extension at once; other commands pick it with -name")
 	}
-	return sessionCmd(ctx, "run", args, true, extra, func(s *session) error { return s.run(ctx, o) })
+	return sessionCmd(ctx, "run", args, true, extra, func(s *session) error {
+		if o.name != "" {
+			if err := stack.CheckName(o.name); err != nil {
+				return err
+			}
+		}
+		s.name = o.name
+		return s.run(ctx, o)
+	})
+}
+
+// nameFlag adds -name, picking one of the machines fce runs for the extension.
+func nameFlag(fs *flag.FlagSet, p *string) {
+	fs.StringVar(p, "name", "", "the machine fce run -name started, or "+stack.Default+" for the one run without; the only one running if unset")
+}
+
+// setName sets the machine the session's commands use, once checked.
+func (s *session) setName(name string) error {
+	switch name {
+	case "":
+	case stack.Default:
+		s.pinned = true
+		return nil
+	default:
+		if err := stack.CheckName(name); err != nil {
+			return err
+		}
+	}
+	s.name = name
+	return nil
+}
+
+// nameArg is -name as a command line takes it, for hints; empty for the default machine.
+func (s *session) nameArg() string {
+	if s.name == "" {
+		return ""
+	}
+	return " -name " + s.name
 }
 
 func stopCmd(ctx context.Context, args []string) int {
-	return sessionCmd(ctx, "stop", args, true, nil, func(s *session) error {
+	var name string
+	extra := func(fs *flag.FlagSet) { nameFlag(fs, &name) }
+	return sessionCmd(ctx, "stop", args, true, extra, func(s *session) error {
+		if err := s.setName(name); err != nil {
+			return err
+		}
 		st, state, err := s.stack()
 		if err != nil {
 			return err
@@ -78,21 +127,67 @@ func stopCmd(ctx context.Context, args []string) int {
 	})
 }
 
-// stack is the extension's stack on the session's chain, with its state if it has one.
+// stack is the stack of the session's machine on its chain, with its state if
+// it has one: the one -name names, else the only one running, else the default one.
 func (s *session) stack() (stack.Stack, *stack.State, error) {
+	if s.name != "" || s.pinned {
+		return s.namedStack()
+	}
+	rs, err := s.running()
+	if err != nil {
+		return stack.Stack{}, nil, err
+	}
+	switch len(rs) {
+	case 0:
+		return s.namedStack()
+	case 1:
+		s.name = rs[0].State.Name
+		return rs[0].Stack, rs[0].State, nil
+	}
+	names := make([]string, 0, len(rs))
+	for _, r := range rs {
+		n := r.State.Name
+		if n == "" {
+			n = stack.Default
+		}
+		names = append(names, n)
+	}
+	return stack.Stack{}, nil, fmt.Errorf("%d machines of %s run on %s: pick one with -name: %s", len(rs), s.ext.Dir, s.c.Name, strings.Join(names, ", "))
+}
+
+// namedStack is the stack of the machine -name names, or the default one, with its state if it has one.
+func (s *session) namedStack() (stack.Stack, *stack.State, error) {
 	base, err := stack.Base()
 	if err != nil {
 		return stack.Stack{}, nil, err
 	}
-	st := stack.For(base, s.c.Name, s.ext.Root, s.ext.Dir)
+	st := stack.For(base, s.c.Name, s.ext.Root, s.ext.Dir, s.name)
 	state, err := st.LoadState()
 	return st, state, err
 }
 
+// running is the stacks of the extension's machines fce runs on the session's chain.
+func (s *session) running() ([]stack.Running, error) {
+	base, err := stack.Base()
+	if err != nil {
+		return nil, err
+	}
+	rs, bad, err := stack.Find(base, s.c.Name, s.ext.Root, s.ext.Dir)
+	for _, e := range bad {
+		if _, done := unreadableWarned.LoadOrStore(e.Error(), true); !done {
+			fmt.Printf("WARN  skipping a machine whose state is unreadable: %v\n", e)
+		}
+	}
+	return rs, err
+}
+
+// unreadableWarned are the unreadable states running warned about: once each.
+var unreadableWarned sync.Map
+
 // run starts a test machine for the extension and takes it to production:
-// register (r), the TEE's attestation of the challenge, the availability check
-// (a) and toProduction (p). Unless detached, it then shows the logs until
-// interrupted; stopping pauses the machine and removes the stack.
+// register, the TEE's attestation of the challenge, the availability check and
+// toProduction. Unless detached, it then shows the logs until interrupted;
+// stopping pauses the machine and removes the stack.
 func (s *session) run(ctx context.Context, o runOpts) (err error) {
 	id, err := s.extensionID()
 	if err != nil {
@@ -113,7 +208,7 @@ func (s *session) run(ctx context.Context, o runOpts) (err error) {
 			return err
 		}
 	}
-	st, state, err := s.stack()
+	st, state, err := s.namedStack()
 	if err != nil {
 		return err
 	}
@@ -121,7 +216,7 @@ func (s *session) run(ctx context.Context, o runOpts) (err error) {
 		st.Platform = ""
 	}
 	if state != nil || st.Exists() {
-		return fmt.Errorf("%s has a run on %s already, or one that wasn't stopped (%s): fce stop first", s.ext.Dir, s.c.Name, st.Dir)
+		return fmt.Errorf("%s has a run on %s already, or one that wasn't stopped (%s): fce stop%s first, or fce run -name for another machine", s.ext.Dir, s.c.Name, st.Dir, s.nameArg())
 	}
 	g, err := s.preflight(ctx, id, o.relax)
 	if err != nil {
@@ -130,6 +225,7 @@ func (s *session) run(ctx context.Context, o runOpts) (err error) {
 	cfg := stack.Config{
 		Image: "fce/" + s.ext.Dir, ChainID: s.c.ID.Uint64(), ExtensionID: id, Owner: s.w.Address,
 		Signers: g.Signers, Threshold: g.SignersThreshold, DB: db, RPC: s.c.RPC, Port: o.port, Tunnel: o.url == "",
+		Manager: s.c.Manager,
 	}
 	for name, a := range map[string]*common.Address{"FlareSystemsManager": &cfg.FlareSystemsManager, "Relay": &cfg.Relay, "VoterRegistry": &cfg.VoterRegistry} {
 		if *a, err = s.c.Lookup(ctx, name); err != nil {
@@ -152,7 +248,10 @@ func (s *session) run(ctx context.Context, o runOpts) (err error) {
 		_ = st.Remove()
 		return err
 	}
-	state = &stack.State{ChainID: s.c.ID.Uint64(), ExtensionID: id.Uint64(), Owner: s.w.Address}
+	state = &stack.State{
+		Chain: s.c.Name, Root: s.ext.Root, Dir: s.ext.Dir, Name: s.name,
+		ChainID: s.c.ID.Uint64(), ExtensionID: id.Uint64(), Owner: s.w.Address,
+	}
 	if err := st.SaveState(state); err != nil {
 		_ = st.Remove()
 		return err
@@ -239,10 +338,34 @@ func (s *session) preflight(ctx context.Context, id *big.Int, relax bool) (*gove
 	if err != nil {
 		return nil, fmt.Errorf("reading the machines: %w", err)
 	}
+	rs, err := s.running()
+	if err != nil {
+		return nil, err
+	}
+	// a stack gone with its containers, after a reboot say, leaves its machine in production
+	var live []common.Address
+	for _, r := range rs {
+		if r.State.TeeID == nil {
+			continue
+		}
+		ok, err := r.Live(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			live = append(live, *r.State.TeeID)
+		}
+	}
+	var others []common.Address
+	for _, t := range active.TeeIds {
+		if !slices.Contains(live, t) {
+			others = append(others, t)
+		}
+	}
 	var advice error
-	if len(active.TeeIds) > 0 {
-		advice = fmt.Errorf("%s in production: sends can be routed to it, and a machine no longer running never answers; its owner pauses it with MachineManager.pause",
-			joinAddresses(active.TeeIds))
+	if len(others) > 0 {
+		advice = fmt.Errorf("%s in production, not run by fce here or its stack down: sends can be routed to it, and a machine no longer running never answers; its owner pauses it with MachineManager.pause",
+			joinAddresses(others))
 	}
 	if t := printChecks([]check{{name: "no other machine of the extension is in production", advice: advice}}, relaxed(relax, s.ext)); !t.ok() {
 		return nil, errPrinted
@@ -319,7 +442,7 @@ func (s *session) startMachine(ctx context.Context, st stack.Stack, state *stack
 	}
 	fmt.Printf("machine %s of extension %s is in production at %s\n", teeID, id, u)
 	if o.detach {
-		fmt.Printf("fce stop %s pauses it and removes the stack\n", s.ext.Dir)
+		fmt.Printf("fce stop%s %s pauses it and removes the stack\n", s.nameArg(), s.ext.Dir)
 		return nil
 	}
 	fmt.Println("logs follow; Ctrl-C pauses the machine and removes the stack")
@@ -340,23 +463,36 @@ func alive(ctx context.Context, st stack.Stack) error {
 		return err
 	}
 	var names []string
-	for svc, code := range exited {
-		names = append(names, fmt.Sprintf("%s (exit %d)", svc, code))
+	for _, svc := range slices.Sorted(maps.Keys(exited)) {
+		names = append(names, fmt.Sprintf("%s (exit %d)", svc, exited[svc]))
 		fmt.Printf("---- %s's last logs\n", svc)
 		_ = st.Logs(ctx, os.Stdout, false, 30, svc)
 	}
-	slices.Sort(names)
 	return fmt.Errorf("stopped: %s", strings.Join(names, ", "))
 }
 
-// poll calls f every interval until it reports done, fails, or the deadline passes.
+// poll calls f every interval until it reports done, fails, the stack stops, or the deadline passes.
 func poll(ctx context.Context, st stack.Stack, deadline time.Time, interval time.Duration, f func() (bool, error)) error {
+	return pollUntil(ctx, func() error { return alive(ctx, st) }, deadline, interval, f)
+}
+
+// pollUntil is poll with check in place of the stack's: it stops polling once
+// check fails. It polls on through f's transient errors, such as a tunnel's 502.
+func pollUntil(ctx context.Context, check func() error, deadline time.Time, interval time.Duration, f func() (bool, error)) error {
+	warned := ""
 	for {
 		done, err := f()
+		if err != nil && ctx.Err() == nil && machine.Transient(err) {
+			if msg := redact(err); msg != warned {
+				fmt.Printf("WARN  %s; trying again\n", msg)
+				warned = msg
+			}
+			done, err = false, nil
+		}
 		if done || err != nil {
 			return err
 		}
-		if err := alive(ctx, st); err != nil {
+		if err := check(); err != nil {
 			return err
 		}
 		if time.Now().After(deadline) {
@@ -443,18 +579,57 @@ func (s *session) waitInfo(ctx context.Context, st stack.Stack, local machine.Pr
 	return info, nil
 }
 
+// waitTunnel waits for the quick tunnel's URL, starting cloudflared again when trycloudflare refuses.
 func waitTunnel(ctx context.Context, st stack.Stack) (string, error) {
-	var u string
-	err := poll(ctx, st, time.Now().Add(time.Minute), time.Second, func() (bool, error) {
-		var err error
-		u, err = st.TunnelURL(ctx)
-		return err == nil, nil
-	})
-	if errors.Is(err, errTimeout) {
-		return "", errors.New("cloudflared logged no quick tunnel URL in a minute")
+	const tries = 5
+	for try := 1; ; try++ {
+		var u string
+		refused := false
+		look := func() bool {
+			var err error
+			u, err = st.TunnelURL(ctx)
+			refused = errors.Is(err, stack.ErrTunnelRefused)
+			return err == nil || refused
+		}
+		// cloudflared exits once refused: that isn't the stack stopping
+		check := func() error {
+			if look() {
+				return nil
+			}
+			exited, err := st.Exited(ctx)
+			if err != nil || len(exited) == 0 {
+				return err
+			}
+			// it may have logged the refusal and exited since the last look
+			if look() {
+				return nil
+			}
+			return alive(ctx, st)
+		}
+		err := pollUntil(ctx, check, time.Now().Add(time.Minute), time.Second, func() (bool, error) { return look(), nil })
+		switch {
+		case errors.Is(err, errTimeout):
+			return "", errors.New("cloudflared logged no quick tunnel URL in a minute")
+		case err != nil:
+			return "", err
+		case !refused:
+			return u, nil
+		case try == tries:
+			return "", fmt.Errorf("trycloudflare refused a quick tunnel %d times: try again later, or give -url", tries)
+		}
+		fmt.Printf("WARN  tunnel: trycloudflare refused a quick tunnel; trying again in %s (%d of %d)\n", tunnelRetry, try, tries-1)
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(tunnelRetry):
+		}
+		if err := st.Recreate(ctx, "tunnel"); err != nil {
+			return "", err
+		}
 	}
-	return u, err
 }
+
+const tunnelRetry = 30 * time.Second
 
 // waitPublic waits until url serves the machine, as relays and verifiers will reach it.
 func waitPublic(ctx context.Context, st stack.Stack, u string, teeID common.Address) error {
@@ -639,7 +814,7 @@ func (p *production) send(ctx context.Context, what string, value *big.Int, keep
 	return r, nil
 }
 
-// register is r: MachineManager.register, which also sets a challenge for the machine to attest.
+// register calls MachineManager.register, which also sets a challenge for the machine to attest.
 func (p *production) register(ctx context.Context, info *teetypes.SignedTeeInfoResponse) (challenge, error) {
 	data, sig, err := machine.Registration(info)
 	if err != nil {
@@ -663,7 +838,7 @@ func (p *production) register(ctx context.Context, info *teetypes.SignedTeeInfoR
 	return c, nil
 }
 
-// requestAttestation is R: a new challenge for the machine to attest.
+// requestAttestation sets a new challenge for the machine to attest.
 func (p *production) requestAttestation(ctx context.Context) (challenge, error) {
 	fee, err := p.fee(ctx, op.Reg, op.TEEAttestation, *p.state.TeeID)
 	if err != nil {
@@ -713,7 +888,7 @@ func (p *production) waitAttestation(ctx context.Context, id common.Hash, deadli
 	return nil
 }
 
-// availability is a: an extension-0 machine checks this one's attestation; its proof follows.
+// availability has an extension-0 machine check this one's attestation, and returns its proof.
 func (p *production) availability(ctx context.Context, attestation common.Hash, expires time.Time) (machinemanager.ITeeAvailabilityCheckProof, error) {
 	var proof machinemanager.ITeeAvailabilityCheckProof
 	active, err := p.mm.GetActiveTeeMachines(p.s.call(ctx), big.NewInt(0))
@@ -803,7 +978,7 @@ func (p *production) availability(ctx context.Context, attestation common.Hash, 
 	return proof, nil
 }
 
-// production is p: MachineManager.toProduction with the availability proof.
+// production calls MachineManager.toProduction with the availability proof.
 func (p *production) production(ctx context.Context, proof machinemanager.ITeeAvailabilityCheckProof) error {
 	if _, err := p.send(ctx, "toProduction", nil, &p.state.ProductionTx, func(o *bind.TransactOpts) (*types.Transaction, error) {
 		return p.mm.ToProduction(o, proof)
@@ -827,7 +1002,7 @@ func (s *session) stop(ctx context.Context, st stack.Stack, state *stack.State) 
 		return err
 	}
 	if perr != nil {
-		return fmt.Errorf("%w\nthe stack is down; fce stop %s tries pausing again", perr, s.ext.Dir)
+		return fmt.Errorf("%w\nthe stack is down; fce stop%s %s tries pausing again", perr, s.nameArg(), s.ext.Dir)
 	}
 	if err := st.Remove(); err != nil {
 		return err

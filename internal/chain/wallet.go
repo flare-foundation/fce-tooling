@@ -134,6 +134,18 @@ func (w *Wallet) Close() {
 	}
 }
 
+// PublicKey is the wallet's public key, X and Y.
+func (w *Wallet) PublicKey() (x, y [32]byte) {
+	w.key.X.FillBytes(x[:])
+	w.key.Y.FillBytes(y[:])
+	return x, y
+}
+
+// SignHash signs the 32-byte hash h with the wallet's key: R ‖ S ‖ V, V 0 or 1.
+func (w *Wallet) SignHash(h []byte) ([]byte, error) {
+	return crypto.Sign(h, w.key)
+}
+
 // Opts are the transaction options that sign with the wallet's key on c.
 func (w *Wallet) Opts(ctx context.Context, c *Chain) (*bind.TransactOpts, error) {
 	o, err := bind.NewKeyedTransactorWithChainID(w.key, c.ID)

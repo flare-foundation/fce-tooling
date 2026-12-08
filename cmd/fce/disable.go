@@ -23,9 +23,9 @@ func disableVersionCmd(ctx context.Context, args []string) int {
 		fs.BoolVar(&test, "test", false, "disable fcc-node's test code hash instead")
 		fs.StringVar(&platforms, "platform", "", "the platforms to disable it on, comma-separated; all of its platforms by default")
 	}
-	return sessionCmd(ctx, "disable-version", args, true, extra, func(s *session) error {
+	return sessionCmd(ctx, "disable-version", args, true, extra, locked(func(s *session) error {
 		return s.disableVersion(ctx, hash, test, platforms)
-	})
+	}))
 }
 
 // disableVersion disables a code hash on platforms, by ExtensionManager.disableCodeHashPlatforms,
