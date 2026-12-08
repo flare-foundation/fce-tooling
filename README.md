@@ -50,6 +50,7 @@ fce disable-version (-chain name | -rpc url) (-account name | -keystore file) [-
 fce status (-chain name | -rpc url) dir
 fce run (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-indexer-db file] [-url url] [-port n] [-name name] [-detach] [-host-platform] [-i-know-what-im-doing] dir
 fce stop (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-name name] dir
+fce renew (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] teeId
 fce send (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-value wei] [-timeout duration] dir (signature [args...] | calldata)
 fce direct (-chain name | -rpc url) [-name name] [-timeout duration] dir opType opCommand [message]
 fce wallet (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-tee address | -name name] [-proxy url] [-timeout duration] [-retry] dir
@@ -88,6 +89,9 @@ The fork's `fce-version` file names the `fce` versions it works with: a version 
 - `fce run` starts a test machine of the extension, takes it to production, and shows its logs; Ctrl-C pauses it on chain and removes it.
   With `-detach`, it returns once the machine is in production, and `fce stop` pauses and removes it.
   [Running a machine](#running-a-machine) describes both.
+- `fce renew` extends the availability lease of a machine already in production.
+  It asks that machine to attest a new challenge, asks one extension 0 machine to check it, and calls `confirmAvailability`.
+  [Renewing a lease](#renewing-a-lease) describes it.
 - `fce send` calls the extension's contract, at the address in its deployment record, with a function's signature and its arguments, such as `'myCommand(bytes)' 0x1234`, or with calldata, such as `cast calldata` prints for tuples and arrays.
   It finds the fee by simulating the call, raising the value until `ExtensionBase`'s `InsufficientFee` no longer reverts it; `-value` sets it instead.
   Then it waits for the result of each instruction the call sent, at each machine it went to, checks the TEE's and the proxy's signatures, and prints it; a call that sends none, such as submitting a result, ends once mined.
@@ -361,9 +365,31 @@ The record forgets a key's restore once its destination holds the key, or once e
 
 A test machine, such as fce run's, has no TEE, and its operator can read its memory, the wallet key included: use a wallet with a key on one for tests only, never for funds or secrets of value.
 
+## Renewing a lease
+
+`fce renew` extends the availability lease of a machine already in production.
+It does not register a machine, and it does not need the extension directory.
+Any account can sign it.
+
+```bash
+fce renew -chain coston2 -account <name> <teeId>
+```
+
+It asks the machine to attest a new challenge, asks one extension 0 machine to check that attestation, and calls `confirmAvailability` with the proof.
+The new end is the proof's time plus the chain's availability duration.
+Time left on the current lease is not added.
+The challenge lasts the chain's challenge duration, and `fce` asks for a new one if that window closes on the way.
+On Coston2 the lease is 6 hours and the challenge window is 10 minutes.
+On Songbird and Flare the lease is 3.5 days, and the challenge window is still 10 minutes.
+
+A machine that is not in production needs `toProduction` instead.
+`fce run` does that for a test machine it started.
+`fce renew` refuses any other status.
+
 ## Production
 
 `fce` doesn't run production machines or operate a production extension.
+`fce renew` extends the lease of one that is already in production.
 The scaffold's [docs/production.md](https://github.com/flare-foundation/fce-go-scaffold/blob/main/docs/production.md) drafts running one, a work in progress; it builds on [By hand](#by-hand).
 
 ## Checks

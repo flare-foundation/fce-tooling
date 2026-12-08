@@ -472,8 +472,14 @@ func alive(ctx context.Context, st stack.Stack) error {
 }
 
 // poll calls f every interval until it reports done, fails, the stack stops, or the deadline passes.
+// A stack with no directory, as fce renew has, is not checked.
 func poll(ctx context.Context, st stack.Stack, deadline time.Time, interval time.Duration, f func() (bool, error)) error {
-	return pollUntil(ctx, func() error { return alive(ctx, st) }, deadline, interval, f)
+	return pollUntil(ctx, func() error {
+		if st.Dir == "" {
+			return nil
+		}
+		return alive(ctx, st)
+	}, deadline, interval, f)
 }
 
 // pollUntil is poll with check in place of the stack's: it stops polling once

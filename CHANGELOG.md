@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `fce renew` extends the availability lease of a machine already in production: a new attestation, an availability check, and `confirmAvailability`.
+
 ## [v0.0.3] - 2026-12-08
 
 ### Added

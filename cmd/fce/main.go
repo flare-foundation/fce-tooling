@@ -15,6 +15,7 @@
 //	fce status (-chain name | -rpc url) dir
 //	fce run (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-indexer-db file] [-url url] [-port n] [-name name] [-detach] [-host-platform] [-i-know-what-im-doing] dir
 //	fce stop (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-name name] dir
+//	fce renew (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] teeId
 //	fce send (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-value wei] [-timeout duration] dir (signature [args...] | calldata)
 //	fce direct (-chain name | -rpc url) [-name name] [-timeout duration] dir opType opCommand [message]
 //	fce wallet (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-tee address | -name name] [-proxy url] [-timeout duration] [-retry] dir
@@ -58,7 +59,9 @@
 // production, and shows its logs until interrupted. Stopping it, on Ctrl-C or
 // with stop after -detach, pauses the machine on chain and removes it; -name
 // runs another machine of the extension beside it, which stop, direct and
-// wallet pick with -name. send calls the extension's contract and waits for the
+// wallet pick with -name. renew extends the availability lease of a machine
+// already in production: a new attestation, an availability check, and
+// confirmAvailability. send calls the extension's contract and waits for the
 // result of each instruction the call sent; direct posts a direct action to the
 // running machine and waits for its result. Both check the TEE's and the
 // proxy's signatures.
@@ -116,6 +119,7 @@ const usage = `usage:
   fce status (-chain name | -rpc url) dir
   fce run (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-indexer-db file] [-url url] [-port n] [-name name] [-detach] [-host-platform] [-i-know-what-im-doing] dir
   fce stop (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-name name] dir
+  fce renew (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] teeId
   fce send (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-value wei] [-timeout duration] dir (signature [args...] | calldata)
   fce direct (-chain name | -rpc url) [-name name] [-timeout duration] dir opType opCommand [message]
   fce wallet (-chain name | -rpc url) (-account name | -keystore file) [-password-file file] [-tee address | -name name] [-proxy url] [-timeout duration] [-retry] dir
@@ -165,6 +169,8 @@ func run(ctx context.Context, args []string) int {
 		return runCmd(ctx, args[1:])
 	case "stop":
 		return stopCmd(ctx, args[1:])
+	case "renew":
+		return renewCmd(ctx, args[1:])
 	case "send":
 		return sendCmd(ctx, args[1:])
 	case "direct":
