@@ -38,13 +38,13 @@ make lint         # golangci-lint (pinned in the Makefile), and every module's g
 make test         # go test, every module, with cgo off, then on with the race detector
 make install      # go install ./cmd/fce
 make test-fork    # the on-chain commands on an anvil fork of Coston2 (wallet up to its keys, restore's refusals), and the launcher mirror; needs FCE_SCAFFOLD, anvil, forge, Docker and the network
-make test-live    # run, send, direct and stop on Coston2; needs FCE_SCAFFOLD; sends real transactions
+make test-live    # run, send, direct, renew and stop on Coston2; needs FCE_SCAFFOLD; sends real transactions
 ```
 
 Before finishing a task, run `make lint` and `make test`; both must pass.
 When a change touches `cmd/fce`, `conformance/` or `imagecheck/`, also install it (`make install`) and run `fce conformance` and `fce image-check` on the scaffold's template.
 When it touches the on-chain commands, `internal/chain`, `internal/forge` or `internal/record`, also run `make test-fork`.
-`make test-live` covers `run`, `stop`, `send` and `direct` on Coston2 with real funds; run it, and any command that sends a transaction to a live chain, `fce wallet` included, only when the developer asks.
+`make test-live` covers `run`, `stop`, `send`, `direct` and `renew` on Coston2 with real funds; run it, and any command that sends a transaction to a live chain, `fce wallet` included, only when the developer asks.
 
 ## Conventions
 

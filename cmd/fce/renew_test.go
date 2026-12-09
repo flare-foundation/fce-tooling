@@ -16,6 +16,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestRenewArgs(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{
+		nil,
+		{"0x1111111111111111111111111111111111111111", "0x2222222222222222222222222222222222222222"},
+		{"not-an-address"},
+	} {
+		// refused before connecting
+		assert.Equal(t, 2, renewCmd(t.Context(), append([]string{"-chain", "coston2"}, args...)), args)
+	}
+}
+
 func TestUnixTime(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "none", unixTime(0))
