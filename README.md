@@ -380,9 +380,8 @@ It asks the machine to attest a new challenge, asks one extension 0 machine to c
 The new end is the proof's time plus the chain's availability duration.
 Time left on the current lease is not added.
 The challenge lasts the chain's challenge duration, and `fce` asks for a new one if that window closes on the way.
-Within that window the chain reuses the machine's challenge, so a rerun soon after an earlier request may pay for an availability check the challenge expires before.
-On Coston2 the lease is 6 hours and the challenge window is 10 minutes.
-On Songbird and Flare the lease is 3.5 days, and the challenge window is still 10 minutes.
+Within that window the chain reuses the machine's challenge, so a rerun soon after an earlier one may pay for an availability check that comes too late.
+The lease is 6 hours on Coston2 and 3.5 days on Songbird and Flare; the challenge window is 10 minutes on all three.
 
 A machine that is not in production needs `toProduction` instead.
 `fce run` does that for a test machine it started.
@@ -391,7 +390,6 @@ A machine that is not in production needs `toProduction` instead.
 ## Production
 
 `fce` doesn't run production machines, and isn't (yet) for operating a production extension.
-`fce renew` extends the lease of a machine that is already in production.
 The scaffold's [docs/production.md](https://github.com/flare-foundation/fce-go-scaffold/blob/main/docs/production.md) drafts running one, a work in progress; it builds on [By hand](#by-hand).
 
 ## Checks

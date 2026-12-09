@@ -47,8 +47,6 @@ func renewCmd(ctx context.Context, args []string) int {
 }
 
 // renew extends the availability lease of a machine already in production.
-// Any account can call it. The new end is the proof's time plus the chain's
-// availability duration; time left on the current lease is not added.
 func (s *session) renew(ctx context.Context, teeID common.Address) error {
 	p, err := s.renewal(ctx, teeID)
 	if err != nil {
@@ -67,20 +65,16 @@ func (s *session) renewal(ctx context.Context, teeID common.Address) (*productio
 	if err != nil {
 		return nil, err
 	}
-	a, err := machinemanager.MachineManagerMetaData.GetAbi()
-	if err != nil {
-		return nil, err
-	}
 	status, err := p.mm.GetTeeMachineStatus(s.call(ctx), teeID)
 	if err != nil {
-		return nil, fmt.Errorf("reading machine %s: %w", teeID, chain.Explain(err, a))
+		return nil, fmt.Errorf("reading machine %s: %w", teeID, chain.Explain(err, p.abis()...))
 	}
 	if status != statusProduction {
 		return nil, fmt.Errorf("machine %s is %s; confirmAvailability extends one in production", teeID, machineStatus(status))
 	}
 	m, err := p.mm.GetTeeMachine(s.call(ctx), teeID)
 	if err != nil {
-		return nil, fmt.Errorf("reading machine %s: %w", teeID, chain.Explain(err, a))
+		return nil, fmt.Errorf("reading machine %s: %w", teeID, chain.Explain(err, p.abis()...))
 	}
 	if m.Url == "" {
 		return nil, fmt.Errorf("machine %s has no proxy URL", teeID)
@@ -90,9 +84,8 @@ func (s *session) renewal(ctx context.Context, teeID common.Address) (*productio
 		return nil, fmt.Errorf("reading machine %s's availability: %w", teeID, err)
 	}
 	fmt.Printf("machine %s\nproxy %s\nlease until %s\n", teeID, m.Url, unixTime(valid.EndTs))
-	id, proxy := teeID, m.TeeProxyId
 	p.local = machine.New(m.Url, 10*time.Second)
-	p.state = &stack.State{TeeID: &id, ProxyID: &proxy}
+	p.state = &stack.State{TeeID: &teeID, ProxyID: &m.TeeProxyId}
 	return p, nil
 }
 

@@ -659,7 +659,7 @@ func waitPublic(ctx context.Context, st stack.Stack, u string, teeID common.Addr
 // production is a registration in progress.
 type production struct {
 	s *session
-	// st is the machine's stack; nil when fce doesn't run the machine, as in fce renew
+	// st is the machine's stack; nil when fce doesn't run the machine
 	st    *stack.Stack
 	state *stack.State
 	local machine.Proxy
@@ -752,17 +752,18 @@ func (p *production) attempt(ctx context.Context, c challenge, submit submitter)
 	if err != nil {
 		return err
 	}
-	if err := submit(ctx, proof); err != nil {
-		if _, ok := p.expiredAt(err); ok {
-			return fmt.Errorf("%w: %w", errChallengeExpired, err)
-		}
-		return err
-	}
-	return nil
+	return p.expired(submit(ctx, proof))
 }
 
-// expiry is when c expires: from err's ChallengeExpired, or else from probe's;
-// c.at plus the validity if neither has one. c.at is late for a reused challenge.
+// expired marks err with errChallengeExpired when it is a ChallengeExpired revert.
+func (p *production) expired(err error) error {
+	if _, ok := p.expiredAt(err); ok {
+		return fmt.Errorf("%w: %w", errChallengeExpired, err)
+	}
+	return err
+}
+
+// expiry is when c expires; c.at is late for a reused challenge, so the chain's own time comes first.
 func (p *production) expiry(ctx context.Context, c challenge, err error) time.Time {
 	if t, ok := p.expiredAt(err); ok {
 		return t
@@ -786,8 +787,7 @@ func (p *production) expiredAt(err error) (time.Time, bool) {
 	return time.Unix(ts.Int64(), 0).Add(p.validity), true
 }
 
-// probe simulates requestAvailabilityCheckAttestation for c, at no cost; its
-// first check reverts with ChallengeExpired once the challenge expired.
+// probe simulates requestAvailabilityCheckAttestation for c, at no cost; it reverts with ChallengeExpired once c expired.
 func (p *production) probe(ctx context.Context, c challenge) error {
 	data, err := probeData(*p.state.TeeID, c.id, p.s.w.Address)
 	if err != nil {
@@ -797,7 +797,7 @@ func (p *production) probe(ctx context.Context, c challenge) error {
 	return chain.Explain(err, p.abis()...)
 }
 
-// probeData is probe's calldata; only the expiry check, which comes first, matters, so the attester is zero.
+// probeData is probe's calldata; the expiry check comes first, so the attester is left zero.
 func probeData(teeID common.Address, attestation common.Hash, from common.Address) ([]byte, error) {
 	a, err := verification.VerificationMetaData.GetAbi()
 	if err != nil {
@@ -1006,10 +1006,7 @@ func (p *production) availability(ctx context.Context, attestation common.Hash, 
 		return p.v.RequestAvailabilityCheckAttestation(o, *p.state.TeeID, attestation, attester, p.s.w.Address, p.s.w.Address)
 	})
 	if err != nil {
-		if _, ok := p.expiredAt(err); ok {
-			return proof, fmt.Errorf("%w: %w", errChallengeExpired, err)
-		}
-		return proof, err
+		return proof, p.expired(err)
 	}
 	e, _, err := p.instruction(ctx, r)
 	if err != nil {

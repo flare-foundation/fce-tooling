@@ -87,7 +87,7 @@ func TestLive(t *testing.T) {
 	require.NoError(t, err)
 	code, out = renew()
 	require.Equal(t, 0, code, out)
-	// a renewal minutes after toProduction moves the end by those minutes; the RPC may lag behind the receipt
+	// the RPC may lag behind the receipt
 	require.Eventually(t, func() bool { end, err := lease(); return err == nil && end > before }, 30*time.Second, 2*time.Second, "the lease didn't move")
 	after, err := lease()
 	require.NoError(t, err)
