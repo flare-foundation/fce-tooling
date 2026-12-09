@@ -6,7 +6,8 @@ Humans start at [README.md](README.md).
 ## What this repo is
 
 The tooling for Flare Confidential Compute extensions: the `fce` CLI.
-A development tool: not for operating an extension in production.
+A development tool, not (yet) for operating an extension in production.
+Some commands may come to serve production, as `fce renew` does for a machine's lease; others, such as `fce run`, never will.
 Extensions are built from the extension scaffold, a separate repo.
 
 ## Layout

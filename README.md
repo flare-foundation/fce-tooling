@@ -14,7 +14,8 @@
 
 `fce`, the CLI for Flare Confidential Compute extensions built from the [extension scaffold](https://github.com/flare-foundation/fce-go-scaffold).
 
-`fce` is a development tool: it builds, checks, deploys and tests extensions, signing with one keystore account, and doesn't operate an extension in production.
+`fce` is a development tool: it builds, checks, deploys and tests extensions, signing with one keystore account, and isn't (yet) for operating an extension in production.
+Some commands may come to serve production, as `fce renew` does for a machine's lease; others, such as `fce run`, never will.
 In production, a Safe or a contract holds the extension's roles and makes their calls itself; the scaffold's [docs/owners.md](https://github.com/flare-foundation/fce-go-scaffold/blob/main/docs/owners.md) describes how.
 
 > **Work in progress.**
@@ -389,8 +390,8 @@ A machine that is not in production needs `toProduction` instead.
 
 ## Production
 
-`fce` doesn't run production machines or operate a production extension.
-`fce renew` extends the lease of one that is already in production.
+`fce` doesn't run production machines, and isn't (yet) for operating a production extension.
+`fce renew` extends the lease of a machine that is already in production.
 The scaffold's [docs/production.md](https://github.com/flare-foundation/fce-go-scaffold/blob/main/docs/production.md) drafts running one, a work in progress; it builds on [By hand](#by-hand).
 
 ## Checks
