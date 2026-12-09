@@ -472,14 +472,8 @@ func alive(ctx context.Context, st stack.Stack) error {
 }
 
 // poll calls f every interval until it reports done, fails, the stack stops, or the deadline passes.
-// A stack with no directory, as fce renew has, is not checked.
 func poll(ctx context.Context, st stack.Stack, deadline time.Time, interval time.Duration, f func() (bool, error)) error {
-	return pollUntil(ctx, func() error {
-		if st.Dir == "" {
-			return nil
-		}
-		return alive(ctx, st)
-	}, deadline, interval, f)
+	return pollUntil(ctx, func() error { return alive(ctx, st) }, deadline, interval, f)
 }
 
 // pollUntil is poll with check in place of the stack's: it stops polling once
@@ -664,8 +658,9 @@ func waitPublic(ctx context.Context, st stack.Stack, u string, teeID common.Addr
 
 // production is a registration in progress.
 type production struct {
-	s     *session
-	st    stack.Stack
+	s *session
+	// st is the machine's stack; nil when fce doesn't run the machine, as in fce renew
+	st    *stack.Stack
 	state *stack.State
 	local machine.Proxy
 	mm    *machinemanager.MachineManager
@@ -702,7 +697,7 @@ func (s *session) toProduction(ctx context.Context, st stack.Stack, state *stack
 	if err != nil {
 		return err
 	}
-	p.st, p.state, p.local = st, state, local
+	p.st, p.state, p.local = &st, state, local
 	c, err := p.register(ctx, info)
 	if err != nil {
 		return err
@@ -932,10 +927,20 @@ func (p *production) requestAttestation(ctx context.Context) (challenge, error) 
 	return c, nil
 }
 
+// alive is a check that fails once the machine's stack stopped; with no stack it passes.
+func (p *production) alive(ctx context.Context) func() error {
+	return func() error {
+		if p.st == nil {
+			return nil
+		}
+		return alive(ctx, *p.st)
+	}
+}
+
 // waitAttestation waits until the machine's own proxy serves its attestation, which verifiers fetch.
 func (p *production) waitAttestation(ctx context.Context, id common.Hash, deadline time.Time) error {
 	var res *teetypes.ActionResponse
-	err := poll(ctx, p.st, deadline, 2*time.Second, func() (bool, error) {
+	err := pollUntil(ctx, p.alive(ctx), deadline, 2*time.Second, func() (bool, error) {
 		r, err := p.local.Result(ctx, id, teetypes.Threshold)
 		if errors.Is(err, machine.ErrNotFound) {
 			return false, nil
@@ -1018,7 +1023,7 @@ func (p *production) availability(ctx context.Context, attestation common.Hash, 
 
 	ap := machine.New(m.Url, 10*time.Second)
 	var res *teetypes.ActionResponse
-	err = poll(ctx, p.st, expires.Add(-30*time.Second), 2*time.Second, func() (bool, error) {
+	err = pollUntil(ctx, p.alive(ctx), expires.Add(-30*time.Second), 2*time.Second, func() (bool, error) {
 		r, err := ap.Result(ctx, e.InstructionId, teetypes.Threshold)
 		if err != nil {
 			// a 404 until it is ready; anything else may pass
