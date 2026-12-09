@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
@@ -16,8 +14,6 @@ import (
 	"github.com/flare-foundation/fce-tooling/internal/machine"
 	"github.com/flare-foundation/fce-tooling/internal/stack"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/machinemanager"
-	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/operationfees"
-	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/verification"
 )
 
 // teeStatusName is MachineManager's TeeStatus, in order.
@@ -65,33 +61,12 @@ func (s *session) renew(ctx context.Context, teeID common.Address) error {
 	if err != nil {
 		return err
 	}
-	for try := 1; ; try++ {
-		err := p.renewOnce(ctx, c)
-		if !errors.Is(err, errChallengeExpired) || try == 3 {
-			return err
-		}
-		// requestTeeAttestation reuses a challenge until it expires
-		expires := c.at.Add(p.validity)
-		fmt.Printf("WARN  %v; asking for a new challenge once it expires, at %s\n", err, expires.Format(time.TimeOnly))
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Until(expires) + 5*time.Second):
-		}
-		next, err := p.requestAttestation(ctx)
-		if err != nil {
-			return err
-		}
-		if next.value == c.value {
-			return fmt.Errorf("requestTeeAttestation reused challenge %s", c.value)
-		}
-		c = next
-	}
+	return p.prove(ctx, c, p.confirm)
 }
 
 // renewal is the production flow pointed at a machine already registered.
 func (s *session) renewal(ctx context.Context, teeID common.Address) (*production, error) {
-	mm, err := machinemanager.NewMachineManager(s.c.Manager, s.c.Client)
+	p, err := s.newProduction(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -99,47 +74,29 @@ func (s *session) renewal(ctx context.Context, teeID common.Address) (*productio
 	if err != nil {
 		return nil, err
 	}
-	status, err := mm.GetTeeMachineStatus(s.call(ctx), teeID)
+	status, err := p.mm.GetTeeMachineStatus(s.call(ctx), teeID)
 	if err != nil {
 		return nil, fmt.Errorf("reading machine %s: %w", teeID, chain.Explain(err, a))
 	}
 	if status != statusProduction {
 		return nil, fmt.Errorf("machine %s is %s; confirmAvailability extends one in production", teeID, teeStatus(status))
 	}
-	m, err := mm.GetTeeMachine(s.call(ctx), teeID)
+	m, err := p.mm.GetTeeMachine(s.call(ctx), teeID)
 	if err != nil {
 		return nil, fmt.Errorf("reading machine %s: %w", teeID, chain.Explain(err, a))
 	}
 	if m.Url == "" {
 		return nil, fmt.Errorf("machine %s has no proxy URL", teeID)
 	}
-	v, err := verification.NewVerification(s.c.Manager, s.c.Client)
-	if err != nil {
-		return nil, err
-	}
-	fees, err := operationfees.NewOperationFeesCaller(s.c.Manager, s.c.Client)
-	if err != nil {
-		return nil, err
-	}
-	settings, err := v.GetSettings(s.call(ctx))
-	if err != nil {
-		return nil, fmt.Errorf("reading the verification settings: %w", err)
-	}
-	valid, err := v.GetAvailabilityCheckValidity(s.call(ctx), teeID)
+	valid, err := p.v.GetAvailabilityCheckValidity(s.call(ctx), teeID)
 	if err != nil {
 		return nil, fmt.Errorf("reading machine %s's availability: %w", teeID, err)
 	}
 	fmt.Printf("machine %s\nproxy %s\nlease until %s\n", teeID, m.Url, unixTime(valid.EndTs))
 	id, proxy := teeID, m.TeeProxyId
-	return &production{
-		s:        s,
-		local:    machine.New(m.Url, 10*time.Second),
-		state:    &stack.State{TeeID: &id, ProxyID: &proxy},
-		mm:       mm,
-		v:        v,
-		fees:     fees,
-		validity: time.Duration(settings.ChallengeValidityDurationSeconds.Int64()) * time.Second,
-	}, nil
+	p.local = machine.New(m.Url, 10*time.Second)
+	p.state = &stack.State{TeeID: &id, ProxyID: &proxy}
+	return p, nil
 }
 
 func teeStatus(n uint8) string {
@@ -156,26 +113,11 @@ func unixTime(sec uint64) string {
 	return time.Unix(int64(sec), 0).UTC().Format(time.RFC3339) //nolint:gosec // chain timestamps fit int64
 }
 
-// renewOnce takes one challenge through confirmAvailability.
-func (p *production) renewOnce(ctx context.Context, c challenge) error {
-	if err := p.waitAttestation(ctx, c.id, c.at.Add(p.validity/2)); err != nil {
-		return err
-	}
-	proof, err := p.availability(ctx, c.id, c.at.Add(p.validity))
-	if err != nil {
-		return err
-	}
-	return p.confirm(ctx, proof)
-}
-
 // confirm submits the availability proof for a machine already in production.
 func (p *production) confirm(ctx context.Context, proof machinemanager.ITeeAvailabilityCheckProof) error {
 	if _, err := p.send(ctx, "confirmAvailability", nil, nil, func(o *bind.TransactOpts) (*types.Transaction, error) {
 		return p.v.ConfirmAvailability(o, machine.ConfirmProof(proof))
 	}); err != nil {
-		if strings.Contains(err.Error(), "ChallengeExpired") {
-			return fmt.Errorf("%w: %v", errChallengeExpired, err)
-		}
 		return err
 	}
 	valid, err := p.v.GetAvailabilityCheckValidity(p.s.call(ctx), *p.state.TeeID)

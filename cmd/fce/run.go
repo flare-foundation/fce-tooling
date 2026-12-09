@@ -675,32 +675,49 @@ type production struct {
 	validity time.Duration
 }
 
-// toProduction registers the machine and takes it to production, asking for a
-// new challenge when one expires on the way.
-func (s *session) toProduction(ctx context.Context, st stack.Stack, state *stack.State, local machine.Proxy, info *teetypes.SignedTeeInfoResponse) error {
-	p := &production{s: s, st: st, state: state, local: local}
+// newProduction is the production flow's contracts and the chain's challenge validity.
+func (s *session) newProduction(ctx context.Context) (*production, error) {
+	p := &production{s: s}
 	var err error
 	if p.mm, err = machinemanager.NewMachineManager(s.c.Manager, s.c.Client); err != nil {
-		return err
+		return nil, err
 	}
 	if p.v, err = verification.NewVerification(s.c.Manager, s.c.Client); err != nil {
-		return err
+		return nil, err
 	}
 	if p.fees, err = operationfees.NewOperationFeesCaller(s.c.Manager, s.c.Client); err != nil {
-		return err
+		return nil, err
 	}
 	settings, err := p.v.GetSettings(s.call(ctx))
 	if err != nil {
-		return fmt.Errorf("reading the verification settings: %w", err)
+		return nil, fmt.Errorf("reading the verification settings: %w", err)
 	}
 	p.validity = time.Duration(settings.ChallengeValidityDurationSeconds.Int64()) * time.Second
+	return p, nil
+}
 
+// toProduction registers the machine and takes it to production.
+func (s *session) toProduction(ctx context.Context, st stack.Stack, state *stack.State, local machine.Proxy, info *teetypes.SignedTeeInfoResponse) error {
+	p, err := s.newProduction(ctx)
+	if err != nil {
+		return err
+	}
+	p.st, p.state, p.local = st, state, local
 	c, err := p.register(ctx, info)
 	if err != nil {
 		return err
 	}
+	return p.prove(ctx, c, p.production)
+}
+
+// submitter sends an availability proof on chain.
+type submitter func(context.Context, machinemanager.ITeeAvailabilityCheckProof) error
+
+// prove takes c through submit, asking for a new challenge when one expires on
+// the way; three tries at most.
+func (p *production) prove(ctx context.Context, c challenge, submit submitter) error {
 	for try := 1; ; try++ {
-		err := p.attempt(ctx, c)
+		err := p.attempt(ctx, c, submit)
 		if !errors.Is(err, errChallengeExpired) || try == 3 {
 			return err
 		}
@@ -731,8 +748,8 @@ type challenge struct {
 	at        time.Time
 }
 
-// attempt takes the machine from an attestation request to production, within the challenge's validity.
-func (p *production) attempt(ctx context.Context, c challenge) error {
+// attempt takes c from the machine's attestation through submit, within the challenge's validity.
+func (p *production) attempt(ctx context.Context, c challenge, submit submitter) error {
 	if err := p.waitAttestation(ctx, c.id, c.at.Add(p.validity/2)); err != nil {
 		return err
 	}
@@ -740,7 +757,13 @@ func (p *production) attempt(ctx context.Context, c challenge) error {
 	if err != nil {
 		return err
 	}
-	return p.production(ctx, proof)
+	if err := submit(ctx, proof); err != nil {
+		if strings.Contains(err.Error(), "ChallengeExpired") {
+			return fmt.Errorf("%w: %v", errChallengeExpired, err)
+		}
+		return err
+	}
+	return nil
 }
 
 func (p *production) abis() []*abi.ABI {
@@ -989,9 +1012,6 @@ func (p *production) production(ctx context.Context, proof machinemanager.ITeeAv
 	if _, err := p.send(ctx, "toProduction", nil, &p.state.ProductionTx, func(o *bind.TransactOpts) (*types.Transaction, error) {
 		return p.mm.ToProduction(o, proof)
 	}); err != nil {
-		if strings.Contains(err.Error(), "ChallengeExpired") {
-			return fmt.Errorf("%w: %v", errChallengeExpired, err)
-		}
 		return err
 	}
 	stepOK("production", "machine %s", *p.state.TeeID)
