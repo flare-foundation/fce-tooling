@@ -16,9 +16,6 @@ import (
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/machinemanager"
 )
 
-// teeStatusName is MachineManager's TeeStatus, in order.
-var teeStatusName = [...]string{"none", "initialized", "production", "suspended", "paused", "banned"}
-
 func renewCmd(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("renew", flag.ContinueOnError)
 	var f chainFlags
@@ -79,7 +76,7 @@ func (s *session) renewal(ctx context.Context, teeID common.Address) (*productio
 		return nil, fmt.Errorf("reading machine %s: %w", teeID, chain.Explain(err, a))
 	}
 	if status != statusProduction {
-		return nil, fmt.Errorf("machine %s is %s; confirmAvailability extends one in production", teeID, teeStatus(status))
+		return nil, fmt.Errorf("machine %s is %s; confirmAvailability extends one in production", teeID, machineStatus(status))
 	}
 	m, err := p.mm.GetTeeMachine(s.call(ctx), teeID)
 	if err != nil {
@@ -97,13 +94,6 @@ func (s *session) renewal(ctx context.Context, teeID common.Address) (*productio
 	p.local = machine.New(m.Url, 10*time.Second)
 	p.state = &stack.State{TeeID: &id, ProxyID: &proxy}
 	return p, nil
-}
-
-func teeStatus(n uint8) string {
-	if int(n) < len(teeStatusName) {
-		return teeStatusName[n]
-	}
-	return fmt.Sprintf("%d", n)
 }
 
 func unixTime(sec uint64) string {

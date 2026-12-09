@@ -16,13 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTeeStatus(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, "production", teeStatus(2))
-	assert.Equal(t, "suspended", teeStatus(3))
-	assert.Equal(t, "8", teeStatus(8))
-}
-
 func TestUnixTime(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "none", unixTime(0))
