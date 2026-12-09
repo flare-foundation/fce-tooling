@@ -36,13 +36,12 @@ func renewCmd(ctx context.Context, args []string) int {
 		return 2
 	}
 	fmt.Println("fce", version())
-	c, err := chain.Dial(ctx, f.chain, f.rpc)
+	c, err := dial(ctx, f)
 	if err != nil {
 		return startErr(err)
 	}
 	s := &session{c: c}
 	defer s.close()
-	fmt.Printf("chain %s (%s), FlareTeeManager %s\n", s.c.Name, s.c.ID, s.c.Manager)
 	if s.w, err = chain.Open(f.account, f.keystore, f.passwordFile); err != nil {
 		return startErr(err)
 	}
