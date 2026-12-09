@@ -722,7 +722,7 @@ func (p *production) prove(ctx context.Context, c challenge, submit submitter) e
 			return err
 		}
 		// requestTeeAttestation reuses a challenge until it expires
-		expires := c.at.Add(p.validity)
+		expires := p.expiry(ctx, c, err)
 		fmt.Printf("WARN  %v; asking for a new challenge once it expires, at %s\n", err, expires.Format(time.TimeOnly))
 		select {
 		case <-ctx.Done():
@@ -758,12 +758,57 @@ func (p *production) attempt(ctx context.Context, c challenge, submit submitter)
 		return err
 	}
 	if err := submit(ctx, proof); err != nil {
-		if strings.Contains(err.Error(), "ChallengeExpired") {
-			return fmt.Errorf("%w: %v", errChallengeExpired, err)
+		if _, ok := p.expiredAt(err); ok {
+			return fmt.Errorf("%w: %w", errChallengeExpired, err)
 		}
 		return err
 	}
 	return nil
+}
+
+// expiry is when c expires: from err's ChallengeExpired, or else from probe's;
+// c.at plus the validity if neither has one. c.at is late for a reused challenge.
+func (p *production) expiry(ctx context.Context, c challenge, err error) time.Time {
+	if t, ok := p.expiredAt(err); ok {
+		return t
+	}
+	if t, ok := p.expiredAt(p.probe(ctx, c)); ok {
+		return t
+	}
+	return c.at.Add(p.validity)
+}
+
+// expiredAt is when the challenge of a ChallengeExpired revert in err expired.
+func (p *production) expiredAt(err error) (time.Time, bool) {
+	var re *chain.RevertError
+	if !errors.As(err, &re) || re.Name != "ChallengeExpired" || len(re.Args) != 1 {
+		return time.Time{}, false
+	}
+	ts, ok := re.Args[0].(*big.Int)
+	if !ok || !ts.IsInt64() {
+		return time.Time{}, false
+	}
+	return time.Unix(ts.Int64(), 0).Add(p.validity), true
+}
+
+// probe simulates requestAvailabilityCheckAttestation for c, at no cost; its
+// first check reverts with ChallengeExpired once the challenge expired.
+func (p *production) probe(ctx context.Context, c challenge) error {
+	data, err := probeData(*p.state.TeeID, c.id, p.s.w.Address)
+	if err != nil {
+		return err
+	}
+	_, err = p.s.c.Client.CallContract(ctx, ethereum.CallMsg{From: p.s.w.Address, To: &p.s.c.Manager, Data: data}, nil)
+	return chain.Explain(err, p.abis()...)
+}
+
+// probeData is probe's calldata; only the expiry check, which comes first, matters, so the attester is zero.
+func probeData(teeID common.Address, attestation common.Hash, from common.Address) ([]byte, error) {
+	a, err := verification.VerificationMetaData.GetAbi()
+	if err != nil {
+		return nil, err
+	}
+	return a.Pack("requestAvailabilityCheckAttestation", teeID, attestation, common.Address{}, from, from)
 }
 
 func (p *production) abis() []*abi.ABI {
@@ -956,8 +1001,8 @@ func (p *production) availability(ctx context.Context, attestation common.Hash, 
 		return p.v.RequestAvailabilityCheckAttestation(o, *p.state.TeeID, attestation, attester, p.s.w.Address, p.s.w.Address)
 	})
 	if err != nil {
-		if strings.Contains(err.Error(), "ChallengeExpired") {
-			return proof, fmt.Errorf("%w: %v", errChallengeExpired, err)
+		if _, ok := p.expiredAt(err); ok {
+			return proof, fmt.Errorf("%w: %w", errChallengeExpired, err)
 		}
 		return proof, err
 	}
