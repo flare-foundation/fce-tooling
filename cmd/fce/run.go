@@ -969,10 +969,10 @@ func (p *production) availability(ctx context.Context, attestation common.Hash, 
 	if err != nil {
 		return proof, fmt.Errorf("reading extension 0's machines: %w", err)
 	}
-	if len(active.TeeIds) == 0 {
-		return proof, errors.New("extension 0 has no machine in production to check this one")
+	attester, err := pickAttester(active.TeeIds, *p.state.TeeID)
+	if err != nil {
+		return proof, err
 	}
-	attester := active.TeeIds[mrand.IntN(len(active.TeeIds))] //nolint:gosec // spreading load, not security
 	feesAddr, err := p.s.c.Lookup(ctx, "Fdc2RequestFeeConfigurations")
 	if err != nil {
 		return proof, err
@@ -1050,6 +1050,15 @@ func (p *production) availability(ctx context.Context, attestation common.Hash, 
 	}
 	stepOK("availability", "proved")
 	return proof, nil
+}
+
+// pickAttester is a random one of ids other than tee, whose check of itself would prove nothing.
+func pickAttester(ids []common.Address, tee common.Address) (common.Address, error) {
+	ids = slices.DeleteFunc(slices.Clone(ids), func(a common.Address) bool { return a == tee })
+	if len(ids) == 0 {
+		return common.Address{}, errors.New("extension 0 has no other machine in production to check this one")
+	}
+	return ids[mrand.IntN(len(ids))], nil //nolint:gosec // spreading load, not security
 }
 
 // production calls MachineManager.toProduction with the availability proof.

@@ -115,15 +115,35 @@ func unixTime(sec uint64) string {
 
 // confirm submits the availability proof for a machine already in production.
 func (p *production) confirm(ctx context.Context, proof machinemanager.ITeeAvailabilityCheckProof) error {
-	if _, err := p.send(ctx, "confirmAvailability", nil, nil, func(o *bind.TransactOpts) (*types.Transaction, error) {
+	tee := *p.state.TeeID
+	r, err := p.send(ctx, "confirmAvailability", nil, nil, func(o *bind.TransactOpts) (*types.Transaction, error) {
 		return p.v.ConfirmAvailability(o, machine.ConfirmProof(proof))
-	}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
-	valid, err := p.v.GetAvailabilityCheckValidity(p.s.call(ctx), *p.state.TeeID)
-	if err != nil {
-		return fmt.Errorf("reading machine %s's availability: %w", *p.state.TeeID, err)
+	if end, ok := p.extended(r, tee); ok {
+		stepOK("renew", "machine %s until %s", tee, unixTime(end))
+		return nil
 	}
-	stepOK("renew", "machine %s until %s", *p.state.TeeID, unixTime(valid.EndTs))
+	valid, err := p.v.GetAvailabilityCheckValidity(p.s.call(ctx), tee)
+	if err != nil {
+		return fmt.Errorf("reading machine %s's availability: %w", tee, err)
+	}
+	fmt.Printf("WARN  confirmAvailability didn't extend machine %s's lease: it already ends at %s, later than this proof gives\n", tee, unixTime(valid.EndTs))
 	return nil
+}
+
+// extended is the lease end r's AvailabilityCheckValidityExtended set for tee;
+// the chain emits none when the lease already ends later.
+func (p *production) extended(r *types.Receipt, tee common.Address) (uint64, bool) {
+	for _, l := range r.Logs {
+		if l.Address != p.s.c.Manager {
+			continue
+		}
+		if e, err := p.v.ParseAvailabilityCheckValidityExtended(*l); err == nil && e.TeeId == tee && e.EndTs.IsUint64() {
+			return e.EndTs.Uint64(), true
+		}
+	}
+	return 0, false
 }

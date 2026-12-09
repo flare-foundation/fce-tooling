@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/flare-foundation/fce-tooling/internal/chain"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/verification"
 	"github.com/stretchr/testify/assert"
@@ -69,4 +71,69 @@ func TestProbeData(t *testing.T) {
 	args, err := m.Inputs.Unpack(data[4:])
 	require.NoError(t, err)
 	assert.Equal(t, []any{tee, [32]byte(att), common.Address{}, from, from}, args)
+}
+
+func TestPickAttester(t *testing.T) {
+	t.Parallel()
+	tee := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	other := common.HexToAddress("0x2222222222222222222222222222222222222222")
+
+	_, err := pickAttester([]common.Address{tee}, tee)
+	require.Error(t, err)
+	_, err = pickAttester(nil, tee)
+	require.Error(t, err)
+	for range 20 {
+		a, err := pickAttester([]common.Address{tee, other, tee}, tee)
+		require.NoError(t, err)
+		assert.Equal(t, other, a)
+	}
+	a, err := pickAttester([]common.Address{other}, tee)
+	require.NoError(t, err)
+	assert.Equal(t, other, a)
+}
+
+func TestExtended(t *testing.T) {
+	t.Parallel()
+	manager := common.HexToAddress("0x9999999999999999999999999999999999999999")
+	tee := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	other := common.HexToAddress("0x2222222222222222222222222222222222222222")
+	v, err := verification.NewVerification(manager, nil)
+	require.NoError(t, err)
+	p := &production{s: &session{c: &chain.Chain{Manager: manager}}, v: v}
+
+	a, err := verification.VerificationMetaData.GetAbi()
+	require.NoError(t, err)
+	ev := a.Events["AvailabilityCheckValidityExtended"]
+	logOf := func(from, id common.Address, end int64) *types.Log {
+		t.Helper()
+		vals := map[string]any{"teeId": id, "owner": other, "endTs": big.NewInt(end)}
+		l := &types.Log{Address: from, Topics: []common.Hash{ev.ID}}
+		var data []any
+		for _, in := range ev.Inputs {
+			if !in.Indexed {
+				data = append(data, vals[in.Name])
+				continue
+			}
+			ts, err := abi.MakeTopics([]any{vals[in.Name]})
+			require.NoError(t, err)
+			l.Topics = append(l.Topics, ts[0][0])
+		}
+		var err error
+		l.Data, err = ev.Inputs.NonIndexed().Pack(data...)
+		require.NoError(t, err)
+		return l
+	}
+
+	end, ok := p.extended(&types.Receipt{Logs: []*types.Log{logOf(manager, other, 5), logOf(manager, tee, 1700000000)}}, tee)
+	assert.True(t, ok)
+	assert.Equal(t, uint64(1700000000), end)
+
+	for name, logs := range map[string][]*types.Log{
+		"none":            nil,
+		"another tee":     {logOf(manager, other, 1700000000)},
+		"another emitter": {logOf(other, tee, 1700000000)},
+	} {
+		_, ok := p.extended(&types.Receipt{Logs: logs}, tee)
+		assert.False(t, ok, name)
+	}
 }
