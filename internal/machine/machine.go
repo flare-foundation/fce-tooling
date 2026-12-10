@@ -25,6 +25,7 @@ import (
 	"github.com/flare-foundation/fcc-node/pkg/types"
 	"github.com/flare-foundation/go-flare-common/pkg/abicoder"
 	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/machinemanager"
+	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/verification"
 	"github.com/flare-foundation/go-flare-common/pkg/signing"
 	"github.com/flare-foundation/go-flare-common/pkg/tee/structs/fdc2"
 )
@@ -264,4 +265,54 @@ func Proof(r *types.ActionResponse) (machinemanager.ITeeAvailabilityCheckProof, 
 		},
 	}
 	return proof, nil
+}
+
+// ConfirmProof is the availability proof Verification.confirmAvailability takes.
+// Proof returns the same proof as MachineManager.toProduction takes it.
+func ConfirmProof(p machinemanager.ITeeAvailabilityCheckProof) verification.ITeeAvailabilityCheckProof {
+	return verification.ITeeAvailabilityCheckProof{
+		Signatures: verification.IFdc2VerificationFdc2Signatures{
+			SigningPolicySignatures: p.Signatures.SigningPolicySignatures,
+			TeeSignatures:           confirmSigs(p.Signatures.TeeSignatures),
+			CosignerSignatures:      confirmSigs(p.Signatures.CosignerSignatures),
+		},
+		Header: verification.IFdc2HubFdc2ResponseHeader{
+			AttestationType:    p.Header.AttestationType,
+			SourceId:           p.Header.SourceId,
+			ThresholdBIPS:      p.Header.ThresholdBIPS,
+			ProofOwner:         p.Header.ProofOwner,
+			Cosigners:          p.Header.Cosigners,
+			CosignersThreshold: p.Header.CosignersThreshold,
+			Timestamp:          p.Header.Timestamp,
+		},
+		RequestBody: verification.ITeeAvailabilityCheckRequestBody{
+			TeeId:         p.RequestBody.TeeId,
+			TeeProxyId:    p.RequestBody.TeeProxyId,
+			Url:           p.RequestBody.Url,
+			Challenge:     p.RequestBody.Challenge,
+			InstructionId: p.RequestBody.InstructionId,
+		},
+		ResponseBody: verification.ITeeAvailabilityCheckResponseBody{
+			Status:                 p.ResponseBody.Status,
+			TeeTimestamp:           p.ResponseBody.TeeTimestamp,
+			CodeHash:               p.ResponseBody.CodeHash,
+			Platform:               p.ResponseBody.Platform,
+			InitialSigningPolicyId: p.ResponseBody.InitialSigningPolicyId,
+			LastSigningPolicyId:    p.ResponseBody.LastSigningPolicyId,
+			State: verification.ITeeAvailabilityCheckTeeState{
+				SystemState:        p.ResponseBody.State.SystemState,
+				SystemStateVersion: p.ResponseBody.State.SystemStateVersion,
+				State:              p.ResponseBody.State.State,
+				StateVersion:       p.ResponseBody.State.StateVersion,
+			},
+		},
+	}
+}
+
+func confirmSigs(in []machinemanager.Signature) []verification.Signature {
+	out := make([]verification.Signature, len(in))
+	for i, s := range in {
+		out[i] = verification.Signature{V: s.V, R: s.R, S: s.S}
+	}
+	return out
 }

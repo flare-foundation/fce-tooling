@@ -658,8 +658,9 @@ func waitPublic(ctx context.Context, st stack.Stack, u string, teeID common.Addr
 
 // production is a registration in progress.
 type production struct {
-	s     *session
-	st    stack.Stack
+	s *session
+	// st is the machine's stack; nil when fce doesn't run the machine
+	st    *stack.Stack
 	state *stack.State
 	local machine.Proxy
 	mm    *machinemanager.MachineManager
@@ -669,37 +670,54 @@ type production struct {
 	validity time.Duration
 }
 
-// toProduction registers the machine and takes it to production, asking for a
-// new challenge when one expires on the way.
-func (s *session) toProduction(ctx context.Context, st stack.Stack, state *stack.State, local machine.Proxy, info *teetypes.SignedTeeInfoResponse) error {
-	p := &production{s: s, st: st, state: state, local: local}
+// newProduction is the production flow's contracts and the chain's challenge validity.
+func (s *session) newProduction(ctx context.Context) (*production, error) {
+	p := &production{s: s}
 	var err error
 	if p.mm, err = machinemanager.NewMachineManager(s.c.Manager, s.c.Client); err != nil {
-		return err
+		return nil, err
 	}
 	if p.v, err = verification.NewVerification(s.c.Manager, s.c.Client); err != nil {
-		return err
+		return nil, err
 	}
 	if p.fees, err = operationfees.NewOperationFeesCaller(s.c.Manager, s.c.Client); err != nil {
-		return err
+		return nil, err
 	}
 	settings, err := p.v.GetSettings(s.call(ctx))
 	if err != nil {
-		return fmt.Errorf("reading the verification settings: %w", err)
+		return nil, fmt.Errorf("reading the verification settings: %w", err)
 	}
 	p.validity = time.Duration(settings.ChallengeValidityDurationSeconds.Int64()) * time.Second
+	return p, nil
+}
 
+// toProduction registers the machine and takes it to production.
+func (s *session) toProduction(ctx context.Context, st stack.Stack, state *stack.State, local machine.Proxy, info *teetypes.SignedTeeInfoResponse) error {
+	p, err := s.newProduction(ctx)
+	if err != nil {
+		return err
+	}
+	p.st, p.state, p.local = &st, state, local
 	c, err := p.register(ctx, info)
 	if err != nil {
 		return err
 	}
+	return p.prove(ctx, c, p.production)
+}
+
+// submitter sends an availability proof on chain.
+type submitter func(context.Context, machinemanager.ITeeAvailabilityCheckProof) error
+
+// prove takes c through submit, asking for a new challenge when one expires on
+// the way; three tries at most.
+func (p *production) prove(ctx context.Context, c challenge, submit submitter) error {
 	for try := 1; ; try++ {
-		err := p.attempt(ctx, c)
+		err := p.attempt(ctx, c, submit)
 		if !errors.Is(err, errChallengeExpired) || try == 3 {
 			return err
 		}
 		// requestTeeAttestation reuses a challenge until it expires
-		expires := c.at.Add(p.validity)
+		expires := p.expiry(ctx, c, err)
 		fmt.Printf("WARN  %v; asking for a new challenge once it expires, at %s\n", err, expires.Format(time.TimeOnly))
 		select {
 		case <-ctx.Done():
@@ -725,8 +743,8 @@ type challenge struct {
 	at        time.Time
 }
 
-// attempt takes the machine from an attestation request to production, within the challenge's validity.
-func (p *production) attempt(ctx context.Context, c challenge) error {
+// attempt takes c from the machine's attestation through submit, within the challenge's validity.
+func (p *production) attempt(ctx context.Context, c challenge, submit submitter) error {
 	if err := p.waitAttestation(ctx, c.id, c.at.Add(p.validity/2)); err != nil {
 		return err
 	}
@@ -734,7 +752,58 @@ func (p *production) attempt(ctx context.Context, c challenge) error {
 	if err != nil {
 		return err
 	}
-	return p.production(ctx, proof)
+	return p.expired(submit(ctx, proof))
+}
+
+// expired marks err with errChallengeExpired when it is a ChallengeExpired revert.
+func (p *production) expired(err error) error {
+	if _, ok := p.expiredAt(err); ok {
+		return fmt.Errorf("%w: %w", errChallengeExpired, err)
+	}
+	return err
+}
+
+// expiry is when c expires; c.at is late for a reused challenge, so the chain's own time comes first.
+func (p *production) expiry(ctx context.Context, c challenge, err error) time.Time {
+	if t, ok := p.expiredAt(err); ok {
+		return t
+	}
+	if t, ok := p.expiredAt(p.probe(ctx, c)); ok {
+		return t
+	}
+	return c.at.Add(p.validity)
+}
+
+// expiredAt is when the challenge of a ChallengeExpired revert in err expired.
+func (p *production) expiredAt(err error) (time.Time, bool) {
+	var re *chain.RevertError
+	if !errors.As(err, &re) || re.Name != "ChallengeExpired" || len(re.Args) != 1 {
+		return time.Time{}, false
+	}
+	ts, ok := re.Args[0].(*big.Int)
+	if !ok || !ts.IsInt64() {
+		return time.Time{}, false
+	}
+	return time.Unix(ts.Int64(), 0).Add(p.validity), true
+}
+
+// probe simulates requestAvailabilityCheckAttestation for c, at no cost; it reverts with ChallengeExpired once c expired.
+func (p *production) probe(ctx context.Context, c challenge) error {
+	data, err := probeData(*p.state.TeeID, c.id, p.s.w.Address)
+	if err != nil {
+		return err
+	}
+	_, err = p.s.c.Client.CallContract(ctx, ethereum.CallMsg{From: p.s.w.Address, To: &p.s.c.Manager, Data: data}, nil)
+	return chain.Explain(err, p.abis()...)
+}
+
+// probeData is probe's calldata; the expiry check comes first, so the attester is left zero.
+func probeData(teeID common.Address, attestation common.Hash, from common.Address) ([]byte, error) {
+	a, err := verification.VerificationMetaData.GetAbi()
+	if err != nil {
+		return nil, err
+	}
+	return a.Pack("requestAvailabilityCheckAttestation", teeID, attestation, common.Address{}, from, from)
 }
 
 func (p *production) abis() []*abi.ABI {
@@ -858,10 +927,20 @@ func (p *production) requestAttestation(ctx context.Context) (challenge, error) 
 	return c, nil
 }
 
+// alive is a check that fails once the machine's stack stopped; with no stack it passes.
+func (p *production) alive(ctx context.Context) func() error {
+	return func() error {
+		if p.st == nil {
+			return nil
+		}
+		return alive(ctx, *p.st)
+	}
+}
+
 // waitAttestation waits until the machine's own proxy serves its attestation, which verifiers fetch.
 func (p *production) waitAttestation(ctx context.Context, id common.Hash, deadline time.Time) error {
 	var res *teetypes.ActionResponse
-	err := poll(ctx, p.st, deadline, 2*time.Second, func() (bool, error) {
+	err := pollUntil(ctx, p.alive(ctx), deadline, 2*time.Second, func() (bool, error) {
 		r, err := p.local.Result(ctx, id, teetypes.Threshold)
 		if errors.Is(err, machine.ErrNotFound) {
 			return false, nil
@@ -895,10 +974,10 @@ func (p *production) availability(ctx context.Context, attestation common.Hash, 
 	if err != nil {
 		return proof, fmt.Errorf("reading extension 0's machines: %w", err)
 	}
-	if len(active.TeeIds) == 0 {
-		return proof, errors.New("extension 0 has no machine in production to check this one")
+	attester, err := pickAttester(active.TeeIds, *p.state.TeeID)
+	if err != nil {
+		return proof, err
 	}
-	attester := active.TeeIds[mrand.IntN(len(active.TeeIds))] //nolint:gosec // spreading load, not security
 	feesAddr, err := p.s.c.Lookup(ctx, "Fdc2RequestFeeConfigurations")
 	if err != nil {
 		return proof, err
@@ -927,10 +1006,7 @@ func (p *production) availability(ctx context.Context, attestation common.Hash, 
 		return p.v.RequestAvailabilityCheckAttestation(o, *p.state.TeeID, attestation, attester, p.s.w.Address, p.s.w.Address)
 	})
 	if err != nil {
-		if strings.Contains(err.Error(), "ChallengeExpired") {
-			return proof, fmt.Errorf("%w: %v", errChallengeExpired, err)
-		}
-		return proof, err
+		return proof, p.expired(err)
 	}
 	e, _, err := p.instruction(ctx, r)
 	if err != nil {
@@ -944,7 +1020,7 @@ func (p *production) availability(ctx context.Context, attestation common.Hash, 
 
 	ap := machine.New(m.Url, 10*time.Second)
 	var res *teetypes.ActionResponse
-	err = poll(ctx, p.st, expires.Add(-30*time.Second), 2*time.Second, func() (bool, error) {
+	err = pollUntil(ctx, p.alive(ctx), expires.Add(-30*time.Second), 2*time.Second, func() (bool, error) {
 		r, err := ap.Result(ctx, e.InstructionId, teetypes.Threshold)
 		if err != nil {
 			// a 404 until it is ready; anything else may pass
@@ -978,14 +1054,20 @@ func (p *production) availability(ctx context.Context, attestation common.Hash, 
 	return proof, nil
 }
 
+// pickAttester is a random one of ids other than tee, whose check of itself would prove nothing.
+func pickAttester(ids []common.Address, tee common.Address) (common.Address, error) {
+	ids = slices.DeleteFunc(slices.Clone(ids), func(a common.Address) bool { return a == tee })
+	if len(ids) == 0 {
+		return common.Address{}, errors.New("extension 0 has no other machine in production to check this one")
+	}
+	return ids[mrand.IntN(len(ids))], nil //nolint:gosec // spreading load, not security
+}
+
 // production calls MachineManager.toProduction with the availability proof.
 func (p *production) production(ctx context.Context, proof machinemanager.ITeeAvailabilityCheckProof) error {
 	if _, err := p.send(ctx, "toProduction", nil, &p.state.ProductionTx, func(o *bind.TransactOpts) (*types.Transaction, error) {
 		return p.mm.ToProduction(o, proof)
 	}); err != nil {
-		if strings.Contains(err.Error(), "ChallengeExpired") {
-			return fmt.Errorf("%w: %v", errChallengeExpired, err)
-		}
 		return err
 	}
 	stepOK("production", "machine %s", *p.state.TeeID)

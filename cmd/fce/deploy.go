@@ -62,6 +62,21 @@ type session struct {
 	pinned bool
 }
 
+// dial connects to the chain f names and registers its RPC URL with redact.
+func dial(ctx context.Context, f chainFlags) (*chain.Chain, error) {
+	// before dialing: Dial's own errors may echo it
+	if f.rpc != "" {
+		rpcURLs.Store(f.rpc, true)
+	}
+	c, err := chain.Dial(ctx, f.chain, f.rpc)
+	if err != nil {
+		return nil, err
+	}
+	rpcURLs.Store(c.RPC, true)
+	fmt.Printf("chain %s (%s), FlareTeeManager %s\n", c.Name, c.ID, c.Manager)
+	return c, nil
+}
+
 func openSession(ctx context.Context, f chainFlags, dirs []string, signs bool) (*session, error) {
 	if len(dirs) != 1 {
 		return nil, errUsage
@@ -71,11 +86,9 @@ func openSession(ctx context.Context, f chainFlags, dirs []string, signs bool) (
 		return nil, err
 	}
 	s := &session{ext: exts[0]}
-	if s.c, err = chain.Dial(ctx, f.chain, f.rpc); err != nil {
+	if s.c, err = dial(ctx, f); err != nil {
 		return nil, err
 	}
-	rpcURLs.Store(s.c.RPC, true)
-	fmt.Printf("chain %s (%s), FlareTeeManager %s\n", s.c.Name, s.c.ID, s.c.Manager)
 	s.path = record.Path(s.ext.Root, s.ext.Dir, s.c.Name)
 	if s.rec, err = record.Load(s.path); err != nil {
 		s.close()

@@ -3,12 +3,17 @@ package chain
 import (
 	"context"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/accounts/keystore"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -118,4 +123,36 @@ func TestWritePassword(t *testing.T) {
 	w.Close()
 	_, err = os.Stat(dir)
 	assert.True(t, os.IsNotExist(err))
+}
+
+// dataError is an RPC error with revert data.
+type dataError struct{ data any }
+
+func (e dataError) Error() string  { return "execution reverted" }
+func (e dataError) ErrorData() any { return e.data }
+
+func TestExplain(t *testing.T) {
+	t.Parallel()
+	a, err := abi.JSON(strings.NewReader(`[{"type":"error","name":"ChallengeExpired","inputs":[{"name":"challengeTs","type":"uint256"}]}]`))
+	require.NoError(t, err)
+	e := a.Errors["ChallengeExpired"]
+	args, err := e.Inputs.Pack(big.NewInt(1700000000))
+	require.NoError(t, err)
+	data := hexutil.Encode(append(e.ID[:4], args...))
+
+	err = fmt.Errorf("sending: %w", Explain(dataError{data}, &a))
+	assert.EqualError(t, err, "sending: reverted: ChallengeExpired(1700000000)")
+	var re *RevertError
+	require.ErrorAs(t, err, &re)
+	assert.Equal(t, "ChallengeExpired", re.Name)
+	assert.Equal(t, []any{big.NewInt(1700000000)}, re.Args)
+
+	other := dataError{"0x12345678"}
+	err = Explain(other, &a)
+	assert.EqualError(t, err, "execution reverted (revert data 0x12345678)")
+	assert.False(t, errors.As(err, &re))
+
+	plain := errors.New("no data")
+	assert.Equal(t, plain, Explain(plain, &a))
+	assert.NoError(t, Explain(nil, &a))
 }

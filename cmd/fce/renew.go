@@ -1,0 +1,132 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/ethereum/go-ethereum/accounts/abi/bind"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/flare-foundation/fce-tooling/internal/chain"
+	"github.com/flare-foundation/fce-tooling/internal/machine"
+	"github.com/flare-foundation/fce-tooling/internal/stack"
+	"github.com/flare-foundation/go-flare-common/pkg/contracts/tee/machinemanager"
+)
+
+func renewCmd(ctx context.Context, args []string) int {
+	fs := flag.NewFlagSet("renew", flag.ContinueOnError)
+	var f chainFlags
+	f.add(fs, true)
+	fs.SetOutput(os.Stderr)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if len(fs.Args()) != 1 || !common.IsHexAddress(fs.Args()[0]) {
+		fmt.Fprintln(os.Stderr, usage)
+		return 2
+	}
+	fmt.Println("fce", version())
+	c, err := dial(ctx, f)
+	if err != nil {
+		return startErr(err)
+	}
+	s := &session{c: c}
+	defer s.close()
+	if s.w, err = chain.Open(f.account, f.keystore, f.passwordFile); err != nil {
+		return startErr(err)
+	}
+	fmt.Printf("account %s\n", s.w.Address)
+	if err := s.renew(ctx, common.HexToAddress(fs.Args()[0])); err != nil {
+		fmt.Printf("FAIL  %s\n", indent(err))
+		return 1
+	}
+	return 0
+}
+
+// renew extends the availability lease of a machine already in production.
+func (s *session) renew(ctx context.Context, teeID common.Address) error {
+	p, err := s.renewal(ctx, teeID)
+	if err != nil {
+		return err
+	}
+	c, err := p.requestAttestation(ctx)
+	if err != nil {
+		return err
+	}
+	return p.prove(ctx, c, p.confirm)
+}
+
+// renewal is the production flow pointed at a machine already registered.
+func (s *session) renewal(ctx context.Context, teeID common.Address) (*production, error) {
+	p, err := s.newProduction(ctx)
+	if err != nil {
+		return nil, err
+	}
+	status, err := p.mm.GetTeeMachineStatus(s.call(ctx), teeID)
+	if err != nil {
+		return nil, fmt.Errorf("reading machine %s: %w", teeID, chain.Explain(err, p.abis()...))
+	}
+	if status != statusProduction {
+		return nil, fmt.Errorf("machine %s is %s; confirmAvailability extends one in production", teeID, machineStatus(status))
+	}
+	m, err := p.mm.GetTeeMachine(s.call(ctx), teeID)
+	if err != nil {
+		return nil, fmt.Errorf("reading machine %s: %w", teeID, chain.Explain(err, p.abis()...))
+	}
+	if m.Url == "" {
+		return nil, fmt.Errorf("machine %s has no proxy URL", teeID)
+	}
+	valid, err := p.v.GetAvailabilityCheckValidity(s.call(ctx), teeID)
+	if err != nil {
+		return nil, fmt.Errorf("reading machine %s's availability: %w", teeID, err)
+	}
+	fmt.Printf("machine %s\nproxy %s\nlease until %s\n", teeID, m.Url, unixTime(valid.EndTs))
+	p.local = machine.New(m.Url, 10*time.Second)
+	p.state = &stack.State{TeeID: &teeID, ProxyID: &m.TeeProxyId}
+	return p, nil
+}
+
+func unixTime(sec uint64) string {
+	if sec == 0 {
+		return "none"
+	}
+	return time.Unix(int64(sec), 0).UTC().Format(time.RFC3339) //nolint:gosec // chain timestamps fit int64
+}
+
+// confirm submits the availability proof for a machine already in production.
+func (p *production) confirm(ctx context.Context, proof machinemanager.ITeeAvailabilityCheckProof) error {
+	tee := *p.state.TeeID
+	r, err := p.send(ctx, "confirmAvailability", nil, nil, func(o *bind.TransactOpts) (*types.Transaction, error) {
+		return p.v.ConfirmAvailability(o, machine.ConfirmProof(proof))
+	})
+	if err != nil {
+		return err
+	}
+	if end, ok := p.extended(r, tee); ok {
+		stepOK("renew", "machine %s until %s", tee, unixTime(end))
+		return nil
+	}
+	valid, err := p.v.GetAvailabilityCheckValidity(p.s.call(ctx), tee)
+	if err != nil {
+		return fmt.Errorf("reading machine %s's availability: %w", tee, err)
+	}
+	fmt.Printf("WARN  confirmAvailability didn't extend machine %s's lease: it already ends at %s, later than this proof gives\n", tee, unixTime(valid.EndTs))
+	return nil
+}
+
+// extended is the lease end r's AvailabilityCheckValidityExtended set for tee;
+// the chain emits none when the lease already ends later.
+func (p *production) extended(r *types.Receipt, tee common.Address) (uint64, bool) {
+	for _, l := range r.Logs {
+		if l.Address != p.s.c.Manager {
+			continue
+		}
+		if e, err := p.v.ParseAvailabilityCheckValidityExtended(*l); err == nil && e.TeeId == tee && e.EndTs.IsUint64() {
+			return e.EndTs.Uint64(), true
+		}
+	}
+	return 0, false
+}

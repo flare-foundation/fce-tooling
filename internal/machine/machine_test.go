@@ -126,6 +126,7 @@ func TestProof(t *testing.T) {
 	p, err := Proof(r)
 	require.NoError(t, err)
 	assert.True(t, packs(t, verification.VerificationMetaData, "confirmAvailability", "confirm-availability.hex", p))
+	assert.True(t, packs(t, verification.VerificationMetaData, "confirmAvailability", "confirm-availability.hex", ConfirmProof(p)))
 	assert.Equal(t, tee66988, p.RequestBody.TeeId)
 
 	r.Result.Data = []byte(`{"responseHeader":"0x01"}`)

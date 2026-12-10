@@ -227,12 +227,22 @@ func Explain(err error, abis ...*abi.ABI) error {
 			if uerr != nil {
 				continue
 			}
-			parts := make([]string, len(args))
-			for i, v := range args {
-				parts[i] = fmt.Sprint(v)
-			}
-			return fmt.Errorf("reverted: %s(%s)", e.Name, strings.Join(parts, ", "))
+			return &RevertError{Name: e.Name, Args: args}
 		}
 	}
 	return fmt.Errorf("%w (revert data %s)", err, s)
+}
+
+// RevertError is a revert with a custom error Explain found.
+type RevertError struct {
+	Name string
+	Args []any
+}
+
+func (e *RevertError) Error() string {
+	parts := make([]string, len(e.Args))
+	for i, v := range e.Args {
+		parts[i] = fmt.Sprint(v)
+	}
+	return fmt.Sprintf("reverted: %s(%s)", e.Name, strings.Join(parts, ", "))
 }
